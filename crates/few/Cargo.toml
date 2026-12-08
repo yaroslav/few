@@ -1,6 +1,6 @@
 [package]
 name = "few"
-version = "0.1.0"
+version = "0.1.1"
 description = "An omnivorous terminal reader and pager. Not less: fewer."
 edition.workspace = true
 rust-version.workspace = true

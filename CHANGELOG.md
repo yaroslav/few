@@ -1,6 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.1] - 2026-12-08
+
+### Added
+
+- Arch Linux packages, for x86_64 and aarch64: download the `.pkg.tar.zst`
+  and install it with `sudo pacman -U`.
 
 ### Changed
 
