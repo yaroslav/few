@@ -493,6 +493,25 @@ fn let_go_of<R: Read>(source: R) -> (LetGo<R>, mpsc::Receiver<()>) {
     (LetGo { source, gone }, told)
 }
 
+/// A source that says each time the spooler starts a read from it.
+struct Reads<R> {
+    source: R,
+    started: mpsc::Sender<()>,
+}
+
+impl<R: Read> Read for Reads<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let _ = self.started.send(());
+        self.source.read(buf)
+    }
+}
+
+/// `source`, and where it says each read from it started.
+fn reads_told<R: Read>(source: R) -> (Reads<R>, mpsc::Receiver<()>) {
+    let (started, told) = mpsc::channel();
+    (Reads { source, started }, told)
+}
+
 /// A stopped spooler lets go of its source: at once while it waits for a
 /// reader to ask for more, else as soon as the read under way returns, whose
 /// bytes it drops. Nothing more is stored or told after the stop, the end
@@ -519,6 +538,7 @@ fn a_stopped_spooler_lets_go_of_its_source_and_tells_nothing_more() {
 
     // Inside a read, which waits for the producer's next write.
     let (feed, source) = script();
+    let (source, started) = reads_told(source);
     let (source, gone) = let_go_of(source);
     let (report, rx) = reports();
     let store = Spool::new()
@@ -527,6 +547,9 @@ fn a_stopped_spooler_lets_go_of_its_source_and_tells_nothing_more() {
         .unwrap();
     feed.send(Step::Bytes(b"abc".to_vec())).unwrap();
     assert_eq!(next_report(&rx), Spooled::Grew { len: 3 });
+    for read in ["the read of abc", "the read after it"] {
+        started.recv_timeout(PATIENCE).expect(read);
+    }
     store.stop();
     assert_eq!(
         gone.recv_timeout(Duration::from_millis(100)),
