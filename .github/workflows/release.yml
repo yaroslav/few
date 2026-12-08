@@ -1,6 +1,17 @@
 name: Release
 
-# few for every system it is shipped for, attached to a GitHub Release:
+# Manual, deliberate releases only: run it from the Actions tab (or
+# `gh workflow run release.yml`); pushing a tag runs nothing. The version is
+# the one Cargo.toml carries, so raise it in a normal commit first, and in
+# the same commit give it its CHANGELOG.md section, headed
+# "## [VERSION] - DATE". The workflow refuses a version that is tagged
+# already or that the changelog doesn't describe, runs CI in full, builds
+# every target, and only then tags vVERSION and makes the GitHub release,
+# its files attached and its notes that changelog section. A release that
+# made it then goes to the AUR.
+#
+# What it attaches, with a .sha256 beside each; every archive holds the man
+# page, few.1, README.md and LICENSE beside the binary:
 #   macOS        few-VERSION-universal-apple-darwin.tar.gz: Apple silicon
 #                and Intel in one binary, with the linker's ad-hoc
 #                signature, not notarized: Homebrew and mise install it as
@@ -12,82 +23,64 @@ name: Release
 #                static, and the .deb, .rpm and .apk made from it, which
 #                install on any distribution whatever its C library
 #   Windows      few-VERSION-x86_64-pc-windows-msvc.zip
-# with a .sha256 beside each; every archive holds README.md and LICENSE too.
-# It runs on a pushed v* tag, or by hand from the Actions tab (then labelled
-# v<version>-<commit> and marked a prerelease). Each job runs
-# scripts/pack-release.sh for its target, as on a machine by hand.
+# Each build runs scripts/pack-release.sh for its target, as on a machine by
+# hand.
 #
-# A release that is no prerelease then goes to the AUR as few-bin, built
-# from the musl archives by scripts/aur-pkgbuild.sh. Pushing it takes the
-# secret AUR_SSH_KEY, the private half of an SSH key the AUR account holds;
-# without it the PKGBUILD is still made and built, and pushed nowhere.
+# The AUR's few-bin is built from the musl archives by
+# scripts/aur-pkgbuild.sh. Pushing it takes the secret AUR_SSH_KEY, the
+# private half of an SSH key the AUR account holds; without it the PKGBUILD
+# is still made and built, and pushed nowhere.
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (blank: v<version>-<commit>)"
-        required: false
-        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # The release is made once, before the builds, which only add to it.
-  prepare:
+  # The version every later job releases, read from Cargo.toml, and the
+  # checks that it may be released.
+  version:
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.name.outputs.tag }}
-      prerelease: ${{ steps.name.outputs.prerelease }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
-          path: few
+          fetch-depth: 0
 
-      - name: Name the release
-        id: name
-        working-directory: few
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+      - name: Read the version
+        id: version
         run: |
-          if [ "$EVENT" = "push" ]; then
-            tag="$REF_NAME"
-            prerelease=false
-          else
-            tag="$INPUT_TAG"
-            if [ -z "$tag" ]; then
-              version="$(cargo metadata --no-deps --format-version 1 \
-                | jq -r '.packages[] | select(.name == "few") | .version')"
-              tag="v$version-$(git rev-parse --short=8 HEAD)"
-            fi
-            prerelease=true
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "few") | .version')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing few $version"
 
-      - name: Make the release
-        working-directory: few
+      - name: Refuse a version tagged already
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.name.outputs.tag }}
-          PRERELEASE: ${{ steps.name.outputs.prerelease }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG is there already: adding to it"
-            exit 0
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::$TAG is tagged already: raise the version first"
+            exit 1
           fi
-          flags=(--target "$GITHUB_SHA" --title "few ${TAG#v}"
-            --generate-notes)
-          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
-          gh release create "$TAG" "${flags[@]}"
+
+      - name: Refuse a version the changelog doesn't describe
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          scripts/changelog-section.sh "$VERSION"
+
+  # A release never outruns CI: the whole of it, on every system.
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
 
   build:
-    needs: prepare
+    needs: [version, ci]
     strategy:
       fail-fast: false
       matrix:
@@ -108,11 +101,8 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: few
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: few
 
       - name: Install toolchain
         run: rustup show
@@ -152,17 +142,51 @@ jobs:
             fi > "$f.sha256"
           done
 
-      - name: Add to the release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: few-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The only job that writes to the repository: the tag and the release,
+  # made once every build has succeeded, so a release never shows without
+  # its files.
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Tag and make the release, its notes from the changelog
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release upload "$TAG" dist/* --clobber
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          scripts/changelog-section.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          previous="$(git tag --list 'v*' --sort=-v:refname | head -1)"
+          if [ -n "$previous" ]; then
+            printf '\n**Full changelog**: %s/%s/compare/%s...%s\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$TAG" \
+              >> "$RUNNER_TEMP/notes.md"
+          fi
+          ls -l dist
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "few $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
   # The AUR's few-bin: its PKGBUILD and .SRCINFO, made and built from the
   # release on Arch Linux, then pushed with the AUR account's key.
   aur:
-    needs: [prepare, build]
-    if: needs.prepare.outputs.prerelease == 'false'
+    needs: [version, publish]
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     env:
@@ -178,7 +202,7 @@ jobs:
       # makepkg refuses root.
       - name: Make and build the PKGBUILD
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           useradd --create-home builder
@@ -188,7 +212,7 @@ jobs:
       - name: Push to the AUR
         if: env.AUR_SSH_KEY != ''
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           install -d -m 700 ~/.ssh
           printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
@@ -205,11 +229,11 @@ jobs:
           cd aur
           git add PKGBUILD .SRCINFO
           if git diff --cached --quiet; then
-            echo "The AUR has few ${TAG#v} already"
+            echo "The AUR has few $VERSION already"
             exit 0
           fi
           bot='github-actions[bot]'
           git -c user.name="$bot" \
             -c user.email="41898282+$bot@users.noreply.github.com" \
-            commit --quiet -m "few ${TAG#v}"
+            commit --quiet -m "few $VERSION"
           git push origin HEAD:master
