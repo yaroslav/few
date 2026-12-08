@@ -7,8 +7,7 @@ name: Release
 # "## [VERSION] - DATE". The workflow refuses a version that is tagged
 # already or that the changelog doesn't describe, runs CI in full, builds
 # every target, and only then tags vVERSION and makes the GitHub release,
-# its files attached and its notes that changelog section. A release that
-# made it then goes to the AUR.
+# its files attached and its notes that changelog section.
 #
 # What it attaches, with a .sha256 beside each; every archive holds the man
 # page, few.1, README.md and LICENSE beside the binary:
@@ -20,16 +19,12 @@ name: Release
 #   Linux glibc  few-VERSION-{x86_64,aarch64}-unknown-linux-gnu.tar.gz,
 #                built on Ubuntu 22.04 (glibc 2.35 and later)
 #   Linux musl   few-VERSION-{x86_64,aarch64}-unknown-linux-musl.tar.gz,
-#                static, and the .deb, .rpm and .apk made from it, which
-#                install on any distribution whatever its C library
+#                static, and the .deb, .rpm, .apk and Arch Linux
+#                .pkg.tar.zst made from it, which install on any
+#                distribution whatever its C library
 #   Windows      few-VERSION-x86_64-pc-windows-msvc.zip
 # Each build runs scripts/pack-release.sh for its target, as on a machine by
 # hand.
-#
-# The AUR's few-bin is built from the musl archives by
-# scripts/aur-pkgbuild.sh. Pushing it takes the secret AUR_SSH_KEY, the
-# private half of an SSH key the AUR account holds; without it the PKGBUILD
-# is still made and built, and pushed nowhere.
 
 on:
   workflow_dispatch:
@@ -182,58 +177,3 @@ jobs:
           ls -l dist
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
             --title "few $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-
-  # The AUR's few-bin: its PKGBUILD and .SRCINFO, made and built from the
-  # release on Arch Linux, then pushed with the AUR account's key.
-  aur:
-    needs: [version, publish]
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    env:
-      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
-    steps:
-      - name: Install git, ssh and namcap
-        run: pacman -Syu --noconfirm --needed git openssh namcap
-
-      - uses: actions/checkout@v7
-        with:
-          path: few
-
-      # makepkg refuses root.
-      - name: Make and build the PKGBUILD
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-          URL: ${{ github.server_url }}/${{ github.repository }}
-        run: |
-          useradd --create-home builder
-          sudo -u builder few/scripts/aur-pkgbuild.sh "$TAG" "$URL" \
-            /home/builder/few-bin
-
-      - name: Push to the AUR
-        if: env.AUR_SSH_KEY != ''
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
-          chmod 600 ~/.ssh/aur
-          # The key the AUR publishes on its front page, so nothing else is
-          # taken for it.
-          key=AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA
-          key+=/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
-          echo "aur.archlinux.org ssh-ed25519 $key" > ~/.ssh/known_hosts
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
-          git clone ssh://aur@aur.archlinux.org/few-bin.git aur
-          made=/home/builder/few-bin
-          cp "$made/PKGBUILD" "$made/.SRCINFO" aur/
-          cd aur
-          git add PKGBUILD .SRCINFO
-          if git diff --cached --quiet; then
-            echo "The AUR has few $VERSION already"
-            exit 0
-          fi
-          bot='github-actions[bot]'
-          git -c user.name="$bot" \
-            -c user.email="41898282+$bot@users.noreply.github.com" \
-            commit --quiet -m "few $VERSION"
-          git push origin HEAD:master

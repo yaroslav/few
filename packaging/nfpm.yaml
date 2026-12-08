@@ -1,8 +1,8 @@
 # Linux packages of few, made by nfpm (https://nfpm.goreleaser.com) through
 # scripts/pack-release.sh, which sets the variables and puts the binary and
-# the gzipped man page in target/package/: .deb, .rpm and .apk (Alpine), all
-# from the static musl build, so they depend on no C library and install on
-# any distribution, old or new.
+# the gzipped man page in target/package/: .deb, .rpm, .apk (Alpine) and
+# .pkg.tar.zst (Arch Linux), all from the static musl build, so they depend
+# on no C library and install on any distribution, old or new.
 name: few
 arch: ${FEW_ARCH}
 platform: linux

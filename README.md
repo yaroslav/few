@@ -91,6 +91,7 @@ name) and for ARM (`aarch64` or `arm64`):
 - Debian and Ubuntu: the `.deb`, then `sudo apt install ./few_*.deb`
 - Fedora and RHEL: the `.rpm`, then `sudo dnf install ./few-*.rpm`
 - Alpine: the `.apk`, then, as root, `apk add --allow-untrusted ./few_*.apk`
+- Arch Linux: the `.pkg.tar.zst`, then `sudo pacman -U ./few-*.pkg.tar.zst`
 - Any other Linux: the `linux-musl.tar.gz` archive, which runs on any
   distribution. Unpack it and put `few` in a folder on your `PATH`, such as
   `~/.local/bin`.

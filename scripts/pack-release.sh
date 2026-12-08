@@ -4,9 +4,9 @@
 #   executable at its top level, its executable bit kept, and beside it
 #   the man page, few.1 (not on Windows);
 #   with FEW_PACKAGES set and a musl target, its packages beside it: .deb,
-#   .rpm and .apk, made by nfpm from packaging/nfpm.yaml. The binary is
-#   static, so the packages need no C library and install on any
-#   distribution; a glibc target makes none.
+#   .rpm, .apk and Arch Linux's .pkg.tar.zst, made by nfpm from
+#   packaging/nfpm.yaml. The binary is static, so the packages need no C
+#   library and install on any distribution; a glibc target makes none.
 #
 #   scripts/pack-release.sh [TARGET]
 #
@@ -168,7 +168,7 @@ if [ -n "${FEW_PACKAGES:-}" ]; then
     *) echo "==> no packages for $target"; exit 0 ;;
   esac
   case "$target" in
-    *-linux-musl) formats=(deb rpm apk) ;;
+    *-linux-musl) formats=(deb rpm apk archlinux) ;;
     *) echo "==> no packages for $target: they come from the musl build"
        exit 0 ;;
   esac
