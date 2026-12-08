@@ -685,26 +685,36 @@ fn no_config_home() -> PathBuf {
 #[test]
 fn a_quit_key_right_after_the_start_quits_at_once() {
     // This terminal answers no question few asks (the colours, after the
-    // first frame): a quit key 30 ms after that frame still ends few at
-    // once, without waiting for answers that never come. The fastest of
-    // three tries for each key: a busy machine may hold up any one.
+    // first frame), and few would wait up to 100 ms for an answer. A quit
+    // key right after that frame must not wait: it ends few about as fast as
+    // the same key pressed once any wait is long over. The two are compared,
+    // not timed against a clock, so a slow machine slows both alike; each is
+    // the fastest of three tries.
     for quit in [&b"q"[..], b"\x1b", b"\x03"] {
-        let mut fastest = Duration::MAX;
-        for _ in 0..3 {
-            let (mut t, _dir) = spawn_few_with_file(&lines(3), 80, 24);
-            t.screen_after_frame();
-            std::thread::sleep(Duration::from_millis(30));
-            let pressed = Instant::now();
-            t.send(quit);
-            t.wait_exit();
-            fastest = fastest.min(pressed.elapsed());
-            assert_eq!(t.exit_code(), 0);
-        }
+        let soon = fastest_quit(quit, Duration::from_millis(10));
+        let late = fastest_quit(quit, Duration::from_millis(400));
         assert!(
-            fastest < Duration::from_millis(150),
-            "{quit:?} took {fastest:?}"
+            soon < late + Duration::from_millis(50),
+            "{quit:?}: {soon:?} right after the start, {late:?} later"
         );
     }
+}
+
+/// The fastest of three tries at quitting with `quit` sent `after` the
+/// first frame, timed from the key to few's exit.
+fn fastest_quit(quit: &[u8], after: Duration) -> Duration {
+    let mut fastest = Duration::MAX;
+    for _ in 0..3 {
+        let (mut t, _dir) = spawn_few_with_file(&lines(3), 80, 24);
+        t.screen_after_frame();
+        std::thread::sleep(after);
+        let pressed = Instant::now();
+        t.send(quit);
+        t.wait_exit();
+        fastest = fastest.min(pressed.elapsed());
+        assert_eq!(t.exit_code(), 0);
+    }
+    fastest
 }
 
 #[test]
@@ -1624,8 +1634,15 @@ fn f_prints_nothing_that_acts_on_the_terminal_as_less_r_does() {
             }
         }
     }
-    // Binary data as few shows it, the same as less shows it.
-    let binary = "head -c 300 /bin/ls";
+    // Binary data as few shows it, the same as less shows it: every control
+    // byte but the tab, the line end, the backspace, the carriage return and
+    // Esc, then DEL and bytes that are no UTF-8. The test writes them, so
+    // every system reads the same bytes.
+    let binary = concat!(
+        r"printf '\000\000\001\002\003\004\005\006\007\013\014\016\017",
+        r"\020\021\022\023\024\025\026\027\030\031\032\034\035\036\037",
+        r"\177\200\201\376\377'"
+    );
     let mut t = spawn_piped_in(&dir, binary, &["-FRX"], &[], (80, 24));
     let out = t.wait_exit();
     assert_eq!(t.exit_code(), 0);
