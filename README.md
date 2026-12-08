@@ -79,6 +79,11 @@ macOS and Linux. few compiles on Windows but does not run there yet.
 
 ## Install
 
+few runs in any terminal, but we recommend a modern terminal emulator that
+can show pictures: Ghostty, Rex, kitty, iTerm2, WezTerm, foot or Konsole.
+There few shows pictures, PDF pages, book covers and comics too; see
+[Terminals](#terminals) for what each one draws.
+
 Download few for your system from the [Releases page](../../releases/latest).
 Each file comes for Intel and AMD processors (`x86_64` or `amd64` in its name)
 and for ARM (`aarch64` or `arm64`):
