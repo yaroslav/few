@@ -25,6 +25,10 @@ name: Release
 #   Windows      few-VERSION-x86_64-pc-windows-msvc.zip
 # Each build runs scripts/pack-release.sh for its target, as on a machine by
 # hand.
+#
+# Once the release is out, the homebrew job writes its formula
+# (scripts/homebrew-formula.sh) and pushes it to the Homebrew tap,
+# github.com/OWNER/homebrew-tap (brew install OWNER/tap/few).
 
 on:
   workflow_dispatch:
@@ -177,3 +181,43 @@ jobs:
           ls -l dist
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
             --title "few $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+  # The Homebrew tap's formula, made from the release's checksums and pushed
+  # to github.com/OWNER/homebrew-tap with the secret HOMEBREW_TAP_TOKEN: a
+  # fine-grained token that may write that repository's contents. Without
+  # the secret the formula is made and pushed nowhere.
+  homebrew:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make the formula
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          URL: ${{ github.server_url }}/${{ github.repository }}
+        run: scripts/homebrew-formula.sh "$TAG" "$URL" "$RUNNER_TEMP/few.rb"
+
+      - name: Push it to the tap
+        if: env.HOMEBREW_TAP_TOKEN != ''
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAP: ${{ github.repository_owner }}/homebrew-tap
+        run: |
+          git clone --quiet --depth 1 \
+            "https://x-access-token:$HOMEBREW_TAP_TOKEN@github.com/$TAP" tap
+          mkdir -p tap/Formula
+          cp "$RUNNER_TEMP/few.rb" tap/Formula/few.rb
+          cd tap
+          git add Formula/few.rb
+          if git diff --cached --quiet; then
+            echo "The tap has few $VERSION already"
+            exit 0
+          fi
+          bot='github-actions[bot]'
+          git -c user.name="$bot" \
+            -c user.email="41898282+$bot@users.noreply.github.com" \
+            commit --quiet -m "few $VERSION"
+          git push --quiet origin HEAD

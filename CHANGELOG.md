@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Installing with Homebrew, from its own tap:
+  `brew install yaroslav/tap/few`.
+- Installing with mise, from the Releases page:
+  `mise use -g github:yaroslav/few`.
+
 ## [0.1.1] - 2026-12-08
 
 ### Added

@@ -27,6 +27,7 @@ tools](#few-and-other-tools).
 
 - [Platforms](#platforms)
 - [Install](#install)
+  - [With mise](#with-mise)
   - [From source](#from-source)
 - [few and other tools](#few-and-other-tools)
   - [What a pager is](#what-a-pager-is)
@@ -84,7 +85,18 @@ can show pictures: Ghostty, Rex, kitty, iTerm2, WezTerm, foot or Konsole.
 There few shows pictures, PDF pages, book covers and comics too; see
 [Terminals](#terminals) for what each one draws.
 
-Download few for your system from the [Releases page](../../releases/latest).
+On a Mac with Apple silicon, the best way to install few is
+[Homebrew](https://brew.sh). It installs the manual too, and `brew upgrade`
+brings each new release:
+
+```sh
+brew install yaroslav/tap/few
+```
+
+Homebrew on Linux installs it the same way.
+
+Or download few for your system from the
+[Releases page](../../releases/latest).
 Each Linux file comes for Intel and AMD processors (`x86_64` or `amd64` in its
 name) and for ARM (`aarch64` or `arm64`):
 
@@ -108,6 +120,19 @@ browser the first time it runs. This lets it run:
 ```sh
 xattr -d com.apple.quarantine few
 ```
+
+### With mise
+
+[mise](https://mise.jdx.dev) installs few from the Releases page, picking the
+archive for your system, and `mise upgrade` brings the next release:
+
+```sh
+mise use -g github:yaroslav/few
+```
+
+On Linux it takes the archive built for glibc 2.35 or later (Ubuntu 22.04,
+Debian 12, Fedora 36 and later), or the musl one on Alpine. On an older
+system install a package from the list above instead.
 
 ### From source
 
