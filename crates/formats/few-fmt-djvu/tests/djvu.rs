@@ -489,6 +489,13 @@ const WITHIN: Duration = Duration::from_secs(2);
 /// Opens `bytes`, reads each page's text and draws each page 100 pixels wide:
 /// whatever it says, it says it without a panic, within [`WITHIN`].
 fn opens_reads_and_draws(bytes: Vec<u8>) {
+    let took = open_read_and_draw(bytes);
+    assert!(took < WITHIN, "took {took:?}");
+}
+
+/// Opens `bytes`, reads each page's text and draws each page 100 pixels wide,
+/// without a panic whatever it says, and gives the CPU time that took.
+fn open_read_and_draw(bytes: Vec<u8>) -> Duration {
     let started = process_cpu_time();
     if let Ok(file) =
         DjvuFile::open(few_stream::HeldBytes::Memory(bytes.into()), None)
@@ -503,8 +510,8 @@ fn opens_reads_and_draws(bytes: Vec<u8>) {
         }
     }
     let took = process_cpu_time() - started;
-    assert!(took < WITHIN, "took {took:?}");
     assert_eq!(PANICS.load(Ordering::SeqCst), 0, "a panic");
+    took
 }
 
 /// A way to damage a file.
@@ -819,16 +826,22 @@ fn any_bytes_open_as_a_djvu_or_say_why() {
 
     // The file damaged every way, each case opened, read and drawn: 24 of
     // them, a case taking a debug build about a quarter of a second (its
-    // masks drawn at their own size).
+    // masks drawn at their own size) where SIMD code runs as such, and
+    // several times that where it runs as plain arrays (x86). A damaged
+    // file costs what the whole one costs on the same machine, or a few
+    // times that at most.
     let config = ProptestConfig {
         cases: 24,
         source_file: Some(file!()),
         ..ProptestConfig::default()
     };
     let made = fixture_bytes("made.djvu");
+    let whole = open_read_and_draw(made.clone());
+    let most = WITHIN.max(4 * whole);
     TestRunner::new(config)
         .run(&damage(), |damage| {
-            opens_reads_and_draws(damaged(made.clone(), &damage));
+            let took = open_read_and_draw(damaged(made.clone(), &damage));
+            assert!(took < most, "took {took:?}, the whole file {whole:?}");
             Ok(())
         })
         .unwrap();
