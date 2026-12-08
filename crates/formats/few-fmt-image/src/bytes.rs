@@ -387,9 +387,10 @@ mod tests {
         }
     }
 
+    // Only the system's own HEIC decoder reads a file's start.
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_start_and_a_part_are_read_within_their_bounds() {
+    fn a_start_is_read_within_its_bounds() {
         {
             // A file that grew after its length was measured can't make a
             // read asked for more than it held then run past the most
@@ -419,7 +420,10 @@ mod tests {
                 }
             }
         }
+    }
 
+    #[test]
+    fn a_part_is_read_within_its_bounds() {
         {
             let digits = b"0123456789";
             let file = Removed(

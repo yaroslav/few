@@ -59,7 +59,6 @@
 mod common;
 
 use common::avif::{claiming, content};
-use common::by_content::*;
 use common::heic::*;
 use common::*;
 use few_fmt_image::ImageFormat;
@@ -231,6 +230,8 @@ mod decoded {
 
     use few_doc::ImageSource;
     use few_fmt_image::HeicImage;
+
+    use super::common::by_content::ends_well;
 
     use super::*;
 
