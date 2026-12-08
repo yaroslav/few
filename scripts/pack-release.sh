@@ -11,10 +11,10 @@
 #   scripts/pack-release.sh [TARGET]
 #
 # TARGET (default: this machine's own):
-#   universal-apple-darwin      on a Mac: Apple silicon and Intel in one
-#                               binary, signed and notarized by
-#                               scripts/sign-macos.sh when its variables are
-#                               set
+#   aarch64-apple-darwin        on an Apple silicon Mac, signed and
+#                               notarized by scripts/sign-macos.sh when its
+#                               variables are set (no release build is made
+#                               for Intel Macs)
 #   x86_64-unknown-linux-gnu    glibc Linux, built on the oldest glibc the
 #   aarch64-unknown-linux-gnu   binaries are meant to run on
 #   x86_64-unknown-linux-musl   static musl Linux (Alpine and any other); a
@@ -38,7 +38,7 @@ if [ $# -ge 1 ]; then
   target="$1"
 else
   case "$host" in
-    Darwin\ *) target="universal-apple-darwin" ;;
+    "Darwin arm64") target="aarch64-apple-darwin" ;;
     "Linux x86_64") target="x86_64-unknown-linux-gnu" ;;
     "Linux aarch64") target="aarch64-unknown-linux-gnu" ;;
     MINGW*\ x86_64 | MSYS*\ x86_64 | CYGWIN*\ x86_64)
@@ -77,24 +77,7 @@ build() {
 
 exe="few"
 case "$target" in
-  universal-apple-darwin)
-    build aarch64-apple-darwin
-    build x86_64-apple-darwin
-    echo "==> lipo: one binary for both"
-    lipo -create -output "$work/few" \
-      target/aarch64-apple-darwin/release/few \
-      target/x86_64-apple-darwin/release/few
-    archs=" $(lipo -archs "$work/few") "
-    for arch in arm64 x86_64; do
-      case "$archs" in *" $arch "*) ;;
-        *)
-          echo "pack-release: the universal binary has no $arch:$archs" >&2
-          exit 1
-          ;;
-      esac
-    done
-    ;;
-  *-linux-gnu | *-linux-musl)
+  aarch64-apple-darwin | *-linux-gnu | *-linux-musl)
     build "$target"
     cp "target/$target/release/few" "$work/few"
     ;;
@@ -112,7 +95,7 @@ esac
 # Signing is the last change to the binary: everything after it, the smoke
 # test included, runs the signed copy, so a signature that breaks few fails
 # here.
-if [ "$target" = "universal-apple-darwin" ]; then
+if [ "$target" = "aarch64-apple-darwin" ]; then
   "$root/scripts/sign-macos.sh" "$work/few"
 fi
 
@@ -139,7 +122,7 @@ smoke() {
 }
 runs_here() {
   case "$target" in
-    universal-apple-darwin) [ "${host%% *}" = Darwin ] ;;
+    aarch64-apple-darwin) [ "$host" = "Darwin arm64" ] ;;
     x86_64-pc-windows-msvc)
       case "$host" in MINGW* | MSYS* | CYGWIN*) true ;; *) false ;; esac ;;
     *-linux-*)
@@ -149,15 +132,6 @@ runs_here() {
 if runs_here; then
   echo "==> smoke test"
   smoke "$work/$exe"
-  if [ "$target" = "universal-apple-darwin" ]; then
-    # The Intel half runs under Rosetta where it is installed.
-    if arch -x86_64 /bin/sh -c true 2>/dev/null; then
-      smoke arch -x86_64 "$work/few"
-    else
-      echo "    (no Rosetta here: the Intel half was built and joined," \
-        "not run)"
-    fi
-  fi
 else
   echo "==> no smoke test: $target doesn't run on $host"
 fi

@@ -85,8 +85,8 @@ There few shows pictures, PDF pages, book covers and comics too; see
 [Terminals](#terminals) for what each one draws.
 
 Download few for your system from the [Releases page](../../releases/latest).
-Each file comes for Intel and AMD processors (`x86_64` or `amd64` in its name)
-and for ARM (`aarch64` or `arm64`):
+Each Linux file comes for Intel and AMD processors (`x86_64` or `amd64` in its
+name) and for ARM (`aarch64` or `arm64`):
 
 - Debian and Ubuntu: the `.deb`, then `sudo apt install ./few_*.deb`
 - Fedora and RHEL: the `.rpm`, then `sudo dnf install ./few-*.rpm`
@@ -94,8 +94,9 @@ and for ARM (`aarch64` or `arm64`):
 - Any other Linux: the `linux-musl.tar.gz` archive, which runs on any
   distribution. Unpack it and put `few` in a folder on your `PATH`, such as
   `~/.local/bin`.
-- macOS: the `apple-darwin.tar.gz` archive, for Apple silicon and Intel
-  Macs, unpacked the same way.
+- macOS: the `apple-darwin.tar.gz` archive, for Macs with Apple silicon,
+  unpacked the same way. On an Intel Mac, build few
+  [from source](#from-source).
 
 The packages install the manual, so `man few` works. An archive holds it as
 `few.1` beside `few`: copy that to `~/.local/share/man/man1/`.

@@ -12,11 +12,11 @@ name: Release
 #
 # What it attaches, with a .sha256 beside each; every archive holds the man
 # page, few.1, README.md and LICENSE beside the binary:
-#   macOS        few-VERSION-universal-apple-darwin.tar.gz: Apple silicon
-#                and Intel in one binary, with the linker's ad-hoc
-#                signature, not notarized: Homebrew and mise install it as
-#                it is, and a copy downloaded in a browser runs once its
-#                quarantine is cleared (xattr -d com.apple.quarantine few)
+#   macOS        few-VERSION-aarch64-apple-darwin.tar.gz: Apple silicon
+#                only (none is built for Intel Macs), with the linker's
+#                ad-hoc signature, not notarized: Homebrew and mise install
+#                it as it is, and a copy downloaded in a browser runs once
+#                its quarantine is cleared (xattr -d com.apple.quarantine few)
 #   Linux glibc  few-VERSION-{x86_64,aarch64}-unknown-linux-gnu.tar.gz,
 #                built on Ubuntu 22.04 (glibc 2.35 and later)
 #   Linux musl   few-VERSION-{x86_64,aarch64}-unknown-linux-musl.tar.gz,
@@ -86,7 +86,7 @@ jobs:
       matrix:
         include:
           - os: macos-15
-            target: universal-apple-darwin
+            target: aarch64-apple-darwin
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-22.04-arm

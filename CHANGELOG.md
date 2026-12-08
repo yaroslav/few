@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The macOS archive is for Macs with Apple silicon only; on an Intel Mac,
+  build few from source.
+
 ## [0.1.0] - 2026-12-08
 
 The first public release.
