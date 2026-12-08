@@ -1131,6 +1131,39 @@ fn shown(vt: &mut vt100::Parser, term: &FakeTerm) -> Vec<vt100::Color> {
     text_colours(vt.screen())
 }
 
+/// A quit key while the terminal still owes its colours (asked after the
+/// first frame, never answered here) ends the loop in its own turn: what
+/// comes after it is left unread, so nothing waits for the answers. The
+/// app's clock stands still, so the answers stay owed throughout.
+#[test]
+fn a_quit_key_with_the_colours_still_owed_ends_the_loop_in_its_turn() {
+    let esc = key_event(KeyEvent::plain(KeyCode::Esc));
+    let ctrl_c = key_event(KeyEvent::ctrl('c'));
+    for (name, quit) in [("q", key('q')), ("Esc", esc), ("Ctrl+C", ctrl_c)] {
+        let store = Arc::new(MemStore::new(numbered(3)));
+        let (mut rt, term, _rx) =
+            runtime_over(vec![file_over(store)], still(), run_opts());
+        let clock = HandClock::new();
+        rt.app.set_clock(clock.reading());
+        rt.start().unwrap();
+        assert!(term.take().ends_with(COLOR_QUERY), "{name}");
+        assert!(rt.app.answers_owed().is_some(), "{name}");
+        let (tx, events) = crossbeam_channel::unbounded();
+        tx.send(quit).unwrap();
+        tx.send(key('j')).unwrap();
+        rt.run_loop(&events).unwrap();
+        assert!(rt.quitting(), "{name}");
+        assert!(
+            matches!(
+                events.try_recv(),
+                Ok(Event::App(AppEvent::Input(Input::Key(k))))
+                    if k == KeyEvent::char('j')
+            ),
+            "{name}: what came after the quit key was read"
+        );
+    }
+}
+
 #[test]
 fn debug_stats_report_the_previous_frame_on_the_next_one() {
     let store = Arc::new(MemStore::new(numbered(100)));

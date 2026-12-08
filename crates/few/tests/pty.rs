@@ -683,41 +683,6 @@ fn no_config_home() -> PathBuf {
 // ---- end-to-end behaviour ----
 
 #[test]
-fn a_quit_key_right_after_the_start_quits_at_once() {
-    // This terminal answers no question few asks (the colours, after the
-    // first frame), and few would wait up to 100 ms for an answer. A quit
-    // key right after that frame must not wait: it ends few about as fast as
-    // the same key pressed once any wait is long over. The two are compared,
-    // not timed against a clock, so a slow machine slows both alike; each is
-    // the fastest of three tries.
-    for quit in [&b"q"[..], b"\x1b", b"\x03"] {
-        let soon = fastest_quit(quit, Duration::from_millis(10));
-        let late = fastest_quit(quit, Duration::from_millis(400));
-        assert!(
-            soon < late + Duration::from_millis(50),
-            "{quit:?}: {soon:?} right after the start, {late:?} later"
-        );
-    }
-}
-
-/// The fastest of three tries at quitting with `quit` sent `after` the
-/// first frame, timed from the key to few's exit.
-fn fastest_quit(quit: &[u8], after: Duration) -> Duration {
-    let mut fastest = Duration::MAX;
-    for _ in 0..3 {
-        let (mut t, _dir) = spawn_few_with_file(&lines(3), 80, 24);
-        t.screen_after_frame();
-        std::thread::sleep(after);
-        let pressed = Instant::now();
-        t.send(quit);
-        t.wait_exit();
-        fastest = fastest.min(pressed.elapsed());
-        assert_eq!(t.exit_code(), 0);
-    }
-    fastest
-}
-
-#[test]
 fn panic_test_restores_terminal() {
     let (mut t, _dir) =
         spawn_few_with_args(&["--panic-test"], &lines(50), 80, 24);
