@@ -660,6 +660,7 @@ impl Fonts {
             self.loads.fetch_add(1, Ordering::Relaxed);
             let mut fonts = usvg::fontdb::Database::new();
             fonts.load_system_fonts();
+            settle_generic_families(&mut fonts);
             Arc::new(fonts)
         }))
     }
@@ -683,6 +684,87 @@ impl Fonts {
 impl Default for Fonts {
     fn default() -> Fonts {
         Fonts::new()
+    }
+}
+
+/// Makes each generic family (serif, sans-serif, monospace, cursive,
+/// fantasy) name a family the system has. The system's settings may name
+/// one it hasn't (fontconfig's first choice is taken whether installed or
+/// not), and text set in it, as all text without a font of its own falls
+/// back to serif, would show nothing. One that isn't installed takes the
+/// first installed of the families such text is commonly set in, else any
+/// installed family.
+fn settle_generic_families(fonts: &mut usvg::fontdb::Database) {
+    use usvg::fontdb::{Database, Family};
+    const SERIF: &[&str] = &[
+        "Times New Roman",
+        "Times",
+        "Noto Serif",
+        "DejaVu Serif",
+        "Liberation Serif",
+        "Nimbus Roman",
+        "FreeSerif",
+        "Georgia",
+    ];
+    const SANS: &[&str] = &[
+        "Arial",
+        "Helvetica",
+        "Noto Sans",
+        "DejaVu Sans",
+        "Liberation Sans",
+        "Nimbus Sans",
+        "FreeSans",
+        "Verdana",
+    ];
+    const MONO: &[&str] = &[
+        "Courier New",
+        "Courier",
+        "Noto Sans Mono",
+        "DejaVu Sans Mono",
+        "Liberation Mono",
+        "Nimbus Mono PS",
+        "FreeMono",
+        "Menlo",
+    ];
+    const CURSIVE: &[&str] = &["Comic Sans MS", "Apple Chancery"];
+    const FANTASY: &[&str] = &["Impact", "Papyrus"];
+    fn installed(fonts: &Database, name: &str) -> bool {
+        fonts.faces().any(|face| {
+            face.families.iter().any(|(family, _)| family == name)
+        })
+    }
+    // Any family at all, the same one on every run with the same fonts.
+    let any = fonts
+        .faces()
+        .filter_map(|face| face.families.first())
+        .map(|(name, _)| name.as_str())
+        .min()
+        .map(str::to_owned);
+    let Some(any) = any else { return };
+    let generics: [(Family, &[&[&str]]); 5] = [
+        (Family::Serif, &[SERIF]),
+        (Family::SansSerif, &[SANS]),
+        (Family::Monospace, &[MONO]),
+        (Family::Cursive, &[CURSIVE, SANS]),
+        (Family::Fantasy, &[FANTASY, SANS]),
+    ];
+    for (generic, lists) in generics {
+        if installed(fonts, fonts.family_name(&generic)) {
+            continue;
+        }
+        let chosen = lists
+            .iter()
+            .flat_map(|list| list.iter())
+            .find(|name| installed(fonts, name))
+            .map_or_else(|| any.clone(), |name| (*name).to_owned());
+        match generic {
+            Family::Serif => fonts.set_serif_family(chosen),
+            Family::SansSerif => fonts.set_sans_serif_family(chosen),
+            Family::Monospace => fonts.set_monospace_family(chosen),
+            Family::Cursive => fonts.set_cursive_family(chosen),
+            Family::Fantasy => fonts.set_fantasy_family(chosen),
+            Family::Name(_) => {}
+        }
     }
 }
 
@@ -875,6 +957,46 @@ mod tests {
         chunk(&mut png, b"IHDR", &header);
         chunk(&mut png, b"IDAT", &[0]);
         Arc::new(png)
+    }
+
+    #[test]
+    fn a_generic_family_naming_no_installed_font_takes_one_that_is() {
+        use usvg::fontdb::{Database, Family, Query};
+        let mut fonts = Database::new();
+        fonts.load_system_fonts();
+        let Some(installed) = fonts
+            .faces()
+            .find_map(|face| face.families.first())
+            .map(|(name, _)| name.clone())
+        else {
+            eprintln!("skipped: this system has no fonts");
+            return;
+        };
+        // As fontconfig may leave them: its first choice, installed or not.
+        fonts.set_serif_family(installed.clone());
+        fonts.set_sans_serif_family("No Such Sans");
+        fonts.set_monospace_family("No Such Mono");
+        fonts.set_cursive_family("No Such Script");
+        fonts.set_fantasy_family("No Such Fantasy");
+        settle_generic_families(&mut fonts);
+        assert_eq!(fonts.family_name(&Family::Serif), installed);
+        for generic in [
+            Family::Serif,
+            Family::SansSerif,
+            Family::Monospace,
+            Family::Cursive,
+            Family::Fantasy,
+        ] {
+            let query = Query {
+                families: &[generic],
+                ..Query::default()
+            };
+            assert!(
+                fonts.query(&query).is_some(),
+                "{generic:?} names {}, which isn't installed",
+                fonts.family_name(&generic)
+            );
+        }
     }
 
     #[test]
