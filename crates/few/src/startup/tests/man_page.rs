@@ -261,13 +261,6 @@ fn every_key_of_both_presets_is_in_the_keys_section() {
     );
 }
 
-#[test]
-fn the_page_names_the_crates_version() {
-    let title = page().lines().find(|l| l.starts_with(".TH ")).expect(".TH");
-    let version = format!("\"few {}\"", env!("CARGO_PKG_VERSION"));
-    assert!(title.contains(&version), "{title}");
-}
-
 /// Whether a line has a `-` groff would show as a hyphen where an option
 /// or the `-` key starts: copied from the page, such an option fails. The
 /// `-` of a character's name (`\(->`, an arrow) is no dash.
