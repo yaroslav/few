@@ -421,9 +421,6 @@ the parts read so far, so more join as you read on. A man page coming through
 a pipe has the sections that came so far. `''` comes back from where a heading
 took you. Elsewhere these keys do nothing.
 
-The mouse wheel scrolls, and selecting text with the mouse still works (inside
-tmux, hold `Shift`).
-
 ### The less preset
 
 `--preset less` starts from the list above and changes these keys:
@@ -453,6 +450,10 @@ it pages on the terminal's main screen, as less does. The zoom keys in a
 picture are the same in both presets.
 
 ## The screen
+
+Scroll with the mouse wheel, as in any other window, or with the keys.
+Selecting text with the mouse to copy it still works (inside tmux, hold
+`Shift`).
 
 The bottom of the screen is two lines, the status line and under it the keys
 line:
