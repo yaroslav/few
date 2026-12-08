@@ -256,3 +256,12 @@ lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
 
+
+# Debug builds (and so the tests) optimize the dependencies, never few's own
+# crates: decoders run plain in a debug build several times slower on x86,
+# where SIMD code falls back to arrays, than on ARM, and the tests' time
+# bounds (a page drawn within its deadline, a hostile file read within a
+# few seconds) would measure the machine. Overflow checks and debug
+# assertions stay on.
+[profile.dev.package."*"]
+opt-level = 2
