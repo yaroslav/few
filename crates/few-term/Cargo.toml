@@ -1,0 +1,40 @@
+[package]
+name = "few-term"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+base64.workspace = true
+ratatui-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = [
+  "event", "process", "system", "termios",
+] }
+signal-hook.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libloading.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["fs", "pipe", "process", "pty"] }
+nix = { workspace = true, features = ["pthread", "signal"] }
+
+[dev-dependencies]
+criterion.workspace = true
+insta.workspace = true
+proptest.workspace = true
+vt100.workspace = true
+
+[[bench]]
+name = "output"
+harness = false
+
+[[bench]]
+name = "input"
+harness = false

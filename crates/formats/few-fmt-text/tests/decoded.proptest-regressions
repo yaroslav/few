@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 42d9a3e6394dd2cd550bd8de6ab40c17193aac289e80bb7c5121e414f480feba # shrinks to (case, pieces) = (9, [Text("夕"), Text("夕")])
+cc 89d2258e9776bd7fba1ac2d57b948b4b07bb316026071b968dce276cd4ead19e # shrinks to (case, pieces) = (6, [Malformed])
+cc 4fdccb3cb8e80ef0763c50afeb9b9b7fe7faa2ad6e0d79c4e3b0e2a6308b5119 # shrinks to (case, pieces) = (9, [Alone(0)])

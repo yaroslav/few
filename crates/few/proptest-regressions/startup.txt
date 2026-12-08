@@ -1,0 +1,13 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0d8c1f9bb664d4655241e49b75989d8cd0e049f707b18f3cbf8f587c1d1cdfdf # shrinks to n = 6, h = 6, status_line = false
+cc e077682bdf668f9e01f38b4f559829592c20cb92cbf3247d74645ad804f95e2d # shrinks to header = ["a", "a", "a"], records = [], w = 8, h = 4, status_line = true
+cc 6f55e41a467a221e52f194fb236e6a64220a90dd7b352753b1687af42cd19f6a # shrinks to header = ["a", "a", "a"], records = [["a", "a\na\na", "a"], ["a", "a", "a"], ["a", "a", "a\na"], ["a", "a\na\nho", "cpoemp\nr"], ["wh", "akzw\nmazkj", "4840"], ["b\nesf", "dvaqpfkwyqhyswblyjfdusibtaflm", "f\nrvs\nd"], ["725971", "qu\nmd\nh", "649"], ["tmy", "v\np\nsv", "hwrx\nmurg"], ["yo\nc\nix", "slio\nqz", "gahlldzthllrbeajdmnnhes"]], w = 86, h = 25, status_line = true
+cc 5ab38fe9ea51ad63b70abdb340024c06dba7e956e313ef676d83d7e23b843173 # shrinks to header = ["x", "y", "z"], records = [["a", "aaaaaaaaaaaaaa", "a"], ["aaaaaaubqbsnjkptjhm", "ics\nsod", "gqxbahszmnm"]], w = 49, h = 20, status_line = false
+cc 7bf45e9b075d42f740bb3bb59b214e256fe50621653c53090fd1a6f11e9da13e # shrinks to header = ["x", "y", "z"], records = [["a", "a", "a\na"]], w = 9, h = 10, status_line = false
+cc 70b1d08fcf87f52af699f98bdbc81998e1765fc058ea8eb3b31b50b88204b2a9 # shrinks to n = 14, h = 15, status_line = true
+cc 294564be3e262ab2e6102a64caa3d4e1c9ed2289daffcf11a7b4d08c39a72d4a # shrinks to n = 11, h = 12, status_line = true, keys_line = true

@@ -1,0 +1,37 @@
+[package]
+name = "few-fmt-md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+gh-emoji.workspace = true
+few-doc = { path = "../../few-doc" }
+few-fmt-html = { path = "../few-fmt-html" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+memchr.workspace = true
+pulldown-cmark.workspace = true
+toml.workspace = true
+yaml-rust2.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+few-fmt-syntax = { path = "../few-fmt-syntax" }
+proptest.workspace = true
+ratatui-core.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+
+# The thread's CPU time, the work the tests of hostile markdown measure: a
+# busy machine stretches the time on the clock, never the work done.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
+
+[[bench]]
+name = "md"
+harness = false

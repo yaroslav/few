@@ -1,0 +1,236 @@
+[33mcommit 90dcbeeb0608d6019b732ca671e7845549787432[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:23:09 2026 +0400
+
+    least: "(stopped)" lasts only until highlighting starts again
+    
+    The = box tied "(stopped)" to the last failure said, which is kept so a
+    highlighter restarted into the same failure doesn't say it again; so
+    after follow mode restarted a highlighter that then worked, the box
+    still said stopped. A flag of its own is set by every failure, said or
+    not, and cleared when a highlighter is started or the file is read
+    again.
+
+[1mdiff --git a/README.md b/README.md[m
+[1mindex c609798..e958753 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -177,7 +177,8 @@[m [mturns that off, and `--scrollbar` adds a scrollbar for long files.[m
+ Source code and markdown are highlighted. least picks the language from the file name, or from[m
+ the first line (a `#!` line, for example), so there is nothing to set up. `=` shows the language[m
+ of the file you are reading, or `plain text`; `Rust (stopped)` means highlighting stopped (least[m
+[31m-said why when it happened) and the colours are no longer kept right.[m
+[32m+[m[32msaid why when it happened) and the colours are no longer kept right, until it starts again or the[m
+[32m+[m[32mfile is read again.[m
+ [m
+ Comments and strings that run over several lines are coloured right everywhere in the file. least[m
+ works the colours out in the background, from the top, for the file you are reading only (with[m
+[1mdiff --git a/crates/least/src/app/compose.rs b/crates/least/src/app/compose.rs[m
+[1mindex ec7c473..daa7177 100644[m
+[1m--- a/crates/least/src/app/compose.rs[m
+[1m+++ b/crates/least/src/app/compose.rs[m
+[36m@@ -563,9 +563,10 @@[m [mimpl App {[m
+             .total_lines()[m
+             .map_or_else(|| "counting…".to_owned(), |n| n.to_string());[m
+         rows.push(("Lines", lines));[m
+[31m-        // After a failure was said, the colours are no longer kept right.[m
+[32m+[m[32m        // After a failure, until a highlighter is started again, the colours[m
+[32m+[m[32m        // are no longer kept right.[m
+         let syntax = match fv.on_disk.as_ref().and_then(OnDisk::language) {[m
+[31m-            Some(name) if fv.styling_failure.is_some() => format!("{name} (stopped)"),[m
+[32m+[m[32m            Some(name) if fv.styling_stopped => format!("{name} (stopped)"),[m
+             Some(name) => name,[m
+             None => "plain text".to_owned(),[m
+         };[m
+[1mdiff --git a/crates/least/src/app/file.rs b/crates/least/src/app/file.rs[m
+[1mindex 360728c..c5f7df1 100644[m
+[1m--- a/crates/least/src/app/file.rs[m
+[1m+++ b/crates/least/src/app/file.rs[m
+[36m@@ -33,6 +33,10 @@[m [mpub struct FileView {[m
+     /// The last highlighting failure said, so a highlighter started again[m
+     /// into the same failure does not say it again.[m
+     pub(super) styling_failure: Option<String>,[m
+[32m+[m[32m    /// Highlighting failed (said or not), and since then neither was a[m
+[32m+[m[32m    /// highlighter started nor the file read again: the colours are no[m
+[32m+[m[32m    /// longer kept right.[m
+[32m+[m[32m    pub(super) styling_stopped: bool,[m
+     /// Keyed by block id only, so each file needs its own.[m
+     pub(super) layouts: LayoutCache,[m
+     /// The last read error shown, so a block failing on every frame is[m
+[36m@@ -63,6 +67,7 @@[m [mimpl FileView {[m
+             highlighter: None,[m
+             styled: 0,[m
+             styling_failure: None,[m
+[32m+[m[32m            styling_stopped: false,[m
+             layouts: LayoutCache::new(LAYOUT_CACHE),[m
+             last_error: None,[m
+             indexed: None,[m
+[36m@@ -100,13 +105,17 @@[m [mimpl FileView {[m
+     }[m
+ [m
+     /// Stops the highlighter, then keeps the one `start` returns: never two[m
+[31m-    /// at once on one document.[m
+[32m+[m[32m    /// at once on one document. One started is at work: highlighting no[m
+[32m+[m[32m    /// longer counts as stopped.[m
+     pub(super) fn restart_highlighter([m
+         &mut self,[m
+         start: impl FnOnce(&dyn Document) -> Option<Background>,[m
+     ) {[m
+         self.highlighter = None;[m
+         self.highlighter = start(&*self.doc);[m
+[32m+[m[32m        if self.highlighter.is_some() {[m
+[32m+[m[32m            self.styling_stopped = false;[m
+[32m+[m[32m        }[m
+     }[m
+ [m
+     /// Whether a line counter is running for the file.[m
+[1mdiff --git a/crates/least/src/app/mod.rs b/crates/least/src/app/mod.rs[m
+[1mindex 248f863..844e0b1 100644[m
+[1m--- a/crates/least/src/app/mod.rs[m
+[1m+++ b/crates/least/src/app/mod.rs[m
+[36m@@ -595,6 +595,7 @@[m [mimpl App {[m
+         let Some(fv) = self.files.get_mut(file) else {[m
+             return;[m
+         };[m
+[32m+[m[32m        fv.styling_stopped = true;[m
+         if fv.styling_failure.as_ref() == Some(&reason) {[m
+             return;[m
+         }[m
+[1mdiff --git a/crates/least/src/app/reload.rs b/crates/least/src/app/reload.rs[m
+[1mindex 4cb0d75..7b8e208 100644[m
+[1m--- a/crates/least/src/app/reload.rs[m
+[1m+++ b/crates/least/src/app/reload.rs[m
+[36m@@ -249,6 +249,7 @@[m [mimpl App {[m
+         fv.doc = doc;[m
+         // A failure of the old text's highlighting is not the new one's.[m
+         fv.styling_failure = None;[m
+[32m+[m[32m        fv.styling_stopped = false;[m
+         // Matches show again once a search runs in the new text.[m
+         self.search.clear_highlight();[m
+         let dropped = self.reloaded(Change::Any, out);[m
+[1mdiff --git a/crates/least/src/app/tests/keys.rs b/crates/least/src/app/tests/keys.rs[m
+[1mindex aef21ab..b4a4ac8 100644[m
+[1m--- a/crates/least/src/app/tests/keys.rs[m
+[1m+++ b/crates/least/src/app/tests/keys.rs[m
+[36m@@ -769,7 +769,7 @@[m [mfn the_info_box_names_the_language_or_says_plain_text() {[m
+         file: 0,[m
+         reason: "Highlighting failed: it broke".to_owned(),[m
+     };[m
+[31m-    feed(&mut a, [failed]);[m
+[32m+[m[32m    feed(&mut a, [failed.clone()]);[m
+     let syntax_row = |a: &mut App| {[m
+         press(a, "=");[m
+         let f = frame(a);[m
+[36m@@ -778,9 +778,24 @@[m [mfn the_info_box_names_the_language_or_says_plain_text() {[m
+     };[m
+     let row = syntax_row(&mut a).unwrap();[m
+     assert!(row.contains("Syntax    Rust (stopped) "), "{row:?}");[m
+[32m+[m[32m    // Started again (follow mode does that as the file grows), it is at work.[m
+[32m+[m[32m    a.restart_highlighter(0, |doc| doc.start_styling(Arc::new(|_| {})));[m
+[32m+[m[32m    let row = syntax_row(&mut a).unwrap();[m
+[32m+[m[32m    assert!([m
+[32m+[m[32m        row.contains("Syntax    Rust ") && !row.contains("stopped"),[m
+[32m+[m[32m        "{row:?}"[m
+[32m+[m[32m    );[m
+[32m+[m[32m    // It stops the same way again: not said again, but stopped all the same.[m
+[32m+[m[32m    feed(&mut a, [failed]);[m
+[32m+[m[32m    assert_eq!(a.message(), None);[m
+[32m+[m[32m    let row = syntax_row(&mut a).unwrap();[m
+[32m+[m[32m    assert!(row.contains("Syntax    Rust (stopped) "), "{row:?}");[m
+     press(&mut a, "r");[m
+     let row = syntax_row(&mut a).unwrap();[m
+[31m-    assert!(row.contains("Syntax    Rust "), "{row:?}");[m
+[32m+[m[32m    assert!([m
+[32m+[m[32m        row.contains("Syntax    Rust ") && !row.contains("stopped"),[m
+[32m+[m[32m        "{row:?}"[m
+[32m+[m[32m    );[m
+     let _ = std::fs::remove_dir_all(&dir);[m
+ }[m
+ [m
+
+[33mcommit db75e32dbbe6826fa02b56b19e0ef31071a8698b[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:21:38 2026 +0400
+
+    README: a key waits for one line at most; the cap is 64 MiB
+
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 0f9c517..c609798 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -187,12 +187,12 @@[m [mthe screens above and below, so paging and scrolling don't wait for them.[m
+ After a jump far into a big file, lines may show guessed colours until that background pass gets[m
+ there; they are then put right on screen, without a key press. In a big file that can take a[m
+ while: code goes at about a megabyte and a half a second, markdown far slower (minutes for a file[m
+[31m-of tens of megabytes). In files over 64 MB, lines past the first 64 MB are highlighted each on its[m
+[31m-own.[m
+[32m+[m[32mof tens of megabytes). In files over 64 MiB, lines past the first 64 MiB are highlighted each on[m
+[32m+[m[32mits own.[m
+ [m
+[31m-Some lines are slow to highlight, such as long lines of data in YAML. They never hold up a key: a[m
+[31m-screen of them is shown at once, plain where there was no time to colour it yet, and coloured line[m
+[31m-by line right after. Lines over 4 KiB are shown plain.[m
+[32m+[m[32mSome lines are slow to highlight, such as long lines of data in YAML. A key waits at most for the[m
+[32m+[m[32mone line being coloured: a screen of them is shown at once, plain where there was no time to colour[m
+[32m+[m[32mit yet, and coloured line by line right after. Lines over 4 KiB are shown plain.[m
+ [m
+ - The default colours, `ansi`, are your terminal's own 16 colours, so highlighting follows your[m
+   terminal's theme. `--syntax-theme NAME` picks a full-colour theme instead, for example[m
+
+[33mcommit 1d8249949613eab4f7fc65bb8ce53595b7df8208[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:21:28 2026 +0400
+
+    least-doc, least: the styling budget counts reading a block and its replay
+    
+    The docs said reading didn't count, but what spend_styling times is the
+    whole styling of a block: finding and reading it, and any replay before
+    it. Laying out, drawing and waiting are what doesn't count.
+
+[1mdiff --git a/crates/least-doc/src/budget.rs b/crates/least-doc/src/budget.rs[m
+[1mindex 5a71f88..6c5ee2b 100644[m
+[1m--- a/crates/least-doc/src/budget.rs[m
+[1m+++ b/crates/least-doc/src/budget.rs[m
+[36m@@ -4,9 +4,11 @@[m
+ //! a screen of costly lines is drawn at once; the block is styled when there[m
+ //! is time again.[m
+ //![m
+[31m-//! Only styling counts, not reading, laying out or waiting; and the budget is[m
+[31m-//! the calling thread's own: a document styling on another thread (its[m
+[31m-//! highlighter) is never held to it.[m
+[32m+[m[32m//! What counts is the time a document takes over styling a block, reading it[m
+[32m+[m[32m//! and any replay included; laying out, drawing and waiting (for a thread to[m
+[32m+[m[32m//! end, or while least is suspended) don't. The budget is the calling[m
+[32m+[m[32m//! thread's own: a document styling on another thread (its highlighter) is[m
+[32m+[m[32m//! never held to it.[m
+ [m
+ use std::cell::Cell;[m
+ use std::time::{Duration, Instant};[m
+[36m@@ -30,8 +32,9 @@[m [mpub fn style_within(budget: Option<Duration>) {[m
+     SPENT.set(Duration::ZERO);[m
+ }[m
+ [m
+[31m-/// Runs `style`, a document styling a block on this thread, unless this[m
+[31m-/// thread's budget is spent, and adds the time it takes to what is spent.[m
+[32m+[m[32m/// Runs `style`, a document styling a block on this thread (reading it and[m
+[32m+[m[32m/// any replay included), unless this thread's budget is spent, and adds the[m
+[32m+[m[32m/// time it takes to what is spent.[m
+ /// `None` when the budget is spent: the document then hands the block out[m
+ /// plain and keeps nothing of it, and the block counts as deferred[m
+ /// ([`take_styling_deferred`]). Styling that starts is never cut short, so a[m
+[1mdiff --git a/crates/least/src/app/mod.rs b/crates/least/src/app/mod.rs[m
+[1mindex 4ed8d51..248f863 100644[m
+[1m--- a/crates/least/src/app/mod.rs[m
+[1m+++ b/crates/least/src/app/mod.rs[m
+[36m@@ -274,8 +274,9 @@[m [mimpl App {[m
+ [m
+     /// The work toward the next frame starts (an event came, or least[m
+     /// starts): until that frame is composed, blocks are styled on this[m
+[31m-    /// thread only until the styling budget is spent (time styling, not[m
+[31m-    /// reading or waiting). Past it, they are laid out and drawn as plain[m
+[32m+[m[32m    /// thread only until the styling budget is spent (time styling blocks,[m
+[32m+[m[32m    /// reading them and any replay included, not waiting). Past it, they are[m
+[32m+[m[32m    /// laid out and drawn as plain[m
+     /// text (the same text, so nothing moves when they are coloured), and[m
+     /// idle turns style them, the ones on screen first. Without it, a frame[m
+     /// styles all it shows.[m

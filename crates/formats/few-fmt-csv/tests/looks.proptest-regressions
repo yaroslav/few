@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f20aca3d1699d43eaab44155d34170a9ad537ff509fcf845a119647907a5893a # shrinks to w = Written { date: None, time: Some((0, 0, Some(60))), space: false, fraction: None, zone: None }, out = 0, wild = 0
+cc 5ed6716bdd15f597546363d6a791d796461f7752c09f1d7ebf66aa56d891017f # shrinks to w = Written { date: Some((0, 1, 1)), time: None, space: false, fraction: None, zone: None }, out = 0, wild = 6
+cc e7e81f191ffdbe0fb7d98565fd3cb056e884ba8d694288df5a915a7180460f6e # shrinks to w = Written { date: Some((0, 1, 1)), time: None, space: false, fraction: None, zone: None }, out = 2, wild = 14
+cc ad9f2ad8b3c24418621bf350d862a4c178efceb7abdee5bbba6e6851ae68d97c # shrinks to w = Written { date: None, time: Some((0, 0, None)), space: false, fraction: None, zone: None }, out = 3, wild = 14
+cc 31cc50ddd1f22aae0b736c53da5b06b4f5215dbec2b9b29ddf2010af7a34aa74 # shrinks to w = Written { date: None, time: Some((0, 0, None)), space: false, fraction: None, zone: None }, out = 4, wild = 56
+cc 39d4d77728175850818a81b4ed7a5d6981f35188b81b3d42d6241582f7ad8911 # shrinks to w = Written { date: None, time: Some((0, 0, Some(0))), space: false, fraction: None, zone: None }, out = 5, wild = 44

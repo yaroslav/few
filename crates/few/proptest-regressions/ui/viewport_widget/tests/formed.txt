@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d4fc0586c6e2b633c3bfb5197d49d4dbc687f8bf21305cfd679ef1644aad96f6 # shrinks to blocks = [("\t", "界")], width = 4, chop = false, hscroll = 0, gutter = 0, pat = "a"
+cc cfd32ba3a27be09d676926e02186fdb6cb02c195cb6a9def9a4748e26df50b48 # shrinks to blocks = [("界b", "", 1)], width = 2, chop = false, hscroll = 0, gutter = 0, pat = "b"

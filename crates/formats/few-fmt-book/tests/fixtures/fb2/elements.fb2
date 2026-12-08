@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description>
+<title-info>
+<genre>sf</genre>
+<author><first-name>Ann</first-name><last-name>Example</last-name></author>
+<author><nickname>Owl</nickname></author>
+<book-title>Every Element</book-title>
+<lang>en</lang>
+<sequence name="Small Books" number="3"/>
+</title-info>
+<publish-info><publisher>Nobody Press</publisher></publish-info>
+</description>
+<body>
+<section>
+<title><p>Part One</p><p>The Gate</p></title>
+<epigraph>
+<p>Every gate opens twice.</p>
+<text-author>Old Saying</text-author>
+</epigraph>
+<p>Water is H<sub>2</sub>O and energy is mc<sup>2</sup>.</p>
+<subtitle>An Interlude</subtitle>
+<subtitle>* * *</subtitle>
+<p>The sky held one <image l:href="#star" alt="star"/> that night.</p>
+<image l:href="#star" alt="A star"/>
+<image l:href="#moon" alt="A moon"/>
+<empty-line/>
+<p>See <a l:href="#n1" type="note">1</a>, <a l:href="#deep">the deep</a> and <a l:href="https://example.com/owl">the owl's page</a>.</p>
+<section>
+<title><p>Into the Hill</p></title>
+<poem>
+<title><p>The Owl</p></title>
+<stanza>
+<v>The owl that calls across the hill and through the long night</v>
+<v>calls once.</v>
+</stanza>
+<stanza>
+<v>Then all is still.</v>
+</stanza>
+<date>1900</date>
+</poem>
+<section id="deep">
+<title><p>The Deep</p></title>
+<table>
+<tr><th>Name</th><th>Kind</th><th>Age</th></tr>
+<tr><td colspan="2">Hollow oak</td><td rowspan="2" align="right">300</td></tr>
+<tr><td>Ash</td><td>tree</td></tr>
+</table>
+</section>
+</section>
+</section>
+</body>
+<body name="notes">
+<section id="n1">
+<title><p>1</p></title>
+<p>The gate is older than the wall.</p>
+</section>
+</body>
+<binary id="star" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAQMAAAD+wSzIAAAAA1BMVEXw0CCo6KvdAAAAC0lEQVQI12NgQAUAABAAAaHFIcEAAAAASUVORK5CYII=</binary>
+</FictionBook>

@@ -1,0 +1,33 @@
+[package]
+name = "few-fmt-csv"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+csvwalker.workspace = true
+encoding_rs.workspace = true
+few-doc = { path = "../../few-doc" }
+few-fmt-text = { path = "../few-fmt-text" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+lru.workspace = true
+memchr.workspace = true
+ratatui-core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+# Detection is tried against the formats a table competes with.
+few-fmt-image = { path = "../few-fmt-image" }
+few-fmt-man = { path = "../few-fmt-man" }
+few-fmt-syntax = { path = "../few-fmt-syntax" }
+proptest.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "csv"
+harness = false

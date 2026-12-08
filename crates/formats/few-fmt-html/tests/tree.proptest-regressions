@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fffa00cf597bde60415800f53ad076511bb2eb5b6da284b550a7b0f7b6dd1553 # shrinks to open = 120, rest = ["<span>", "<span>", "<div>", "<span>", "<div>", "<b>", "</p>"], xml = false
+cc ba7a57ac795bc6ea8cadee97b78a3fa7a823e2ea0a4ff67c23ff6fc23cb283a5 # shrinks to open = 117, rest = ["<b>", "<i>", "<i>", "<ul>", "<i>", "<ul>", "<ul>", "<ul>", "</b>", "<b>", "<i>", "<p>"], xml = false

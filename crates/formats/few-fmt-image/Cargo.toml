@@ -1,0 +1,54 @@
+[package]
+name = "few-fmt-image"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+fast_image_resize.workspace = true
+flate2.workspace = true
+gif.workspace = true
+hayro-jpeg2000.workspace = true
+heic-rs = { workspace = true, optional = true }
+image.workspace = true
+jxl-bitstream.workspace = true
+jxl-grid.workspace = true
+jxl-oxide.workspace = true
+jxl-oxide-common.workspace = true
+few-doc = { path = "../../few-doc" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+rav1d.workspace = true
+resvg.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+# HEIC pictures decoded by the system itself, in every build for macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-imageio.workspace = true
+
+[features]
+# HEIC pictures decoded with heic-rs where the system has no decoder of its
+# own (every system but macOS). Off by default: the decoder is young, and HEVC
+# is covered by patents. Without it, and without the system's decoder, a HEIC
+# file opens as a picture that says this build can't read it.
+heic = ["dep:heic-rs"]
+# Handles the crate's own tests use to inject slow or failing drawing and to
+# count font loads.
+test-support = []
+
+[dev-dependencies]
+criterion.workspace = true
+few-fmt-image = { path = ".", features = ["test-support"] }
+few-graphics = { path = "../../few-graphics" }
+proptest.workspace = true
+
+[[bench]]
+name = "resize"
+harness = false

@@ -1,0 +1,125 @@
+[1mdiff --git a/crates/least-term/src/lib.rs b/crates/least-term/src/lib.rs[m
+[1mindex 4ed749f..984ebe9 100644[m
+[1m--- a/crates/least-term/src/lib.rs[m
+[1m+++ b/crates/least-term/src/lib.rs[m
+[36m@@ -22,7 +22,8 @@[m [mpub use input::{[m
+     Decoder, ESC_TIMEOUT, Input, KeyCode, KeyEvent, Mods, MouseEvent, Reply, STALE_TIMEOUT,[m
+ };[m
+ pub use modes::{[m
+[31m-    ModeConfig, MouseMode, progress_clear_sequence, progress_sequence, progress_supported,[m
+[32m+[m[32m    ModeConfig, MouseMode, progress_busy_sequence, progress_clear_sequence, progress_sequence,[m
+[32m+[m[32m    progress_supported,[m
+ };[m
+ pub use osc::{COLOR_QUERY, parse_osc_color, title_sequence};[m
+ pub use output::{OutputStage, SYNC_BEGIN, SYNC_END, Shift, Stats, cursor};[m
+[1mdiff --git a/crates/least-term/src/modes.rs b/crates/least-term/src/modes.rs[m
+[1mindex e87f587..ed1fead 100644[m
+[1m--- a/crates/least-term/src/modes.rs[m
+[1m+++ b/crates/least-term/src/modes.rs[m
+[36m@@ -21,6 +21,8 @@[m [mconst TITLE_PUSH: &[u8] = b"\x1b[22;2t";[m
+ const TITLE_POP: &[u8] = b"\x1b[23;2t";[m
+ /// Removes the OSC 9;4 progress bar.[m
+ const PROGRESS_CLEAR: &[u8] = b"\x1b]9;4;0\x07";[m
+[32m+[m[32m/// The OSC 9;4 progress bar in its indeterminate state.[m
+[32m+[m[32mconst PROGRESS_BUSY: &[u8] = b"\x1b]9;4;3;\x1b\\";[m
+ /// Saves the cursor position.[m
+ const SAVE_CURSOR: &[u8] = b"\x1b7";[m
+ /// Moves the cursor back to the saved position.[m
+[36m@@ -158,6 +160,12 @@[m [mpub fn progress_clear_sequence(out: &mut Vec<u8>) {[m
+     out.extend_from_slice(PROGRESS_CLEAR);[m
+ }[m
+ [m
+[32m+[m[32m/// Appends the "busy, with no end in sight" sequence: a bar that moves[m
+[32m+[m[32m/// without showing how far.[m
+[32m+[m[32mpub fn progress_busy_sequence(out: &mut Vec<u8>) {[m
+[32m+[m[32m    out.extend_from_slice(PROGRESS_BUSY);[m
+[32m+[m[32m}[m
+[32m+[m
+ #[cfg(test)][m
+ mod tests {[m
+     use super::*;[m
+[1mdiff --git a/crates/least-term/src/platform/mod.rs b/crates/least-term/src/platform/mod.rs[m
+[1mindex 7a2ef93..1acf72c 100644[m
+[1m--- a/crates/least-term/src/platform/mod.rs[m
+[1m+++ b/crates/least-term/src/platform/mod.rs[m
+[36m@@ -1,5 +1,6 @@[m
+ //! The only module that touches OS APIs: the controlling terminal, reading with[m
+[31m-//! timeouts, window size and signals, and the display's scale (macOS). Unix is[m
+[32m+[m[32m//! timeouts, window size and signals, standard input's own handle, and the[m
+[32m+[m[32m//! display's scale (macOS). Unix is[m
+ //! implemented; Windows is a stub that compiles and reports `Unsupported`.[m
+ [m
+ /// Process-level events the pager reacts to.[m
+[36m@@ -24,7 +25,7 @@[m [mpub(crate) use unix::Restorer;[m
+ pub(crate) use unix::testing;[m
+ #[cfg(unix)][m
+ pub use unix::{[m
+[31m-    Tty, spawn_signal_thread, stderr_is_tty, stdin_is_tty, stdout_is_tty, suspend_self,[m
+[32m+[m[32m    Tty, spawn_signal_thread, stderr_is_tty, stdin_file, stdin_is_tty, stdout_is_tty, suspend_self,[m
+ };[m
+ [m
+ #[cfg(windows)][m
+[36m@@ -33,5 +34,5 @@[m [mmod windows;[m
+ pub(crate) use windows::Restorer;[m
+ #[cfg(windows)][m
+ pub use windows::{[m
+[31m-    Tty, spawn_signal_thread, stderr_is_tty, stdin_is_tty, stdout_is_tty, suspend_self,[m
+[32m+[m[32m    Tty, spawn_signal_thread, stderr_is_tty, stdin_file, stdin_is_tty, stdout_is_tty, suspend_self,[m
+ };[m
+[1mdiff --git a/crates/least-term/src/platform/unix.rs b/crates/least-term/src/platform/unix.rs[m
+[1mindex 5d74e42..9c877b4 100644[m
+[1m--- a/crates/least-term/src/platform/unix.rs[m
+[1m+++ b/crates/least-term/src/platform/unix.rs[m
+[36m@@ -1,8 +1,8 @@[m
+ //! Unix backend: `/dev/tty` through rustix, signals through signal-hook.[m
+ [m
+[31m-use std::fs::OpenOptions;[m
+[32m+[m[32muse std::fs::{File, OpenOptions};[m
+ use std::io::{self, IsTerminal};[m
+[31m-use std::os::fd::OwnedFd;[m
+[32m+[m[32muse std::os::fd::{AsFd, OwnedFd};[m
+ use std::sync::Arc;[m
+ use std::sync::atomic::{AtomicBool, Ordering};[m
+ use std::thread;[m
+[36m@@ -346,6 +346,16 @@[m [mpub fn stderr_is_tty() -> bool {[m
+     io::stderr().is_terminal()[m
+ }[m
+ [m
+[32m+[m[32m/// A file of its own on standard input (a duplicate of its descriptor), to[m
+[32m+[m[32m/// read it, or look at what it is, apart from `io::stdin()`.[m
+[32m+[m[32m///[m
+[32m+[m[32m/// # Errors[m
+[32m+[m[32m///[m
+[32m+[m[32m/// When the descriptor can't be duplicated (standard input is closed, say).[m
+[32m+[m[32mpub fn stdin_file() -> io::Result<File> {[m
+[32m+[m[32m    Ok(File::from(io::stdin().as_fd().try_clone_to_owned()?))[m
+[32m+[m[32m}[m
+[32m+[m
+ #[cfg(test)][m
+ pub(crate) mod testing {[m
+     use super::*;[m
+[1mdiff --git a/crates/least-term/src/platform/windows.rs b/crates/least-term/src/platform/windows.rs[m
+[1mindex 19ff0eb..7102eb8 100644[m
+[1m--- a/crates/least-term/src/platform/windows.rs[m
+[1m+++ b/crates/least-term/src/platform/windows.rs[m
+[36m@@ -1,6 +1,7 @@[m
+ //! Windows stub: same API as the Unix backend, every operation unsupported.[m
+ //! The real backend arrives in a later milestone.[m
+ [m
+[32m+[m[32muse std::fs::File;[m
+ use std::io;[m
+ use std::time::Duration;[m
+ [m
+[36m@@ -122,3 +123,12 @@[m [mpub fn stdin_is_tty() -> bool {[m
+ pub fn stderr_is_tty() -> bool {[m
+     false[m
+ }[m
+[32m+[m
+[32m+[m[32m/// A file of its own on standard input.[m
+[32m+[m[32m///[m
+[32m+[m[32m/// # Errors[m
+[32m+[m[32m///[m
+[32m+[m[32m/// Always `Unsupported`.[m
+[32m+[m[32mpub fn stdin_file() -> io::Result<File> {[m
+[32m+[m[32m    unsupported()[m
+[32m+[m[32m}[m

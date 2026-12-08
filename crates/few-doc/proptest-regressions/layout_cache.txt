@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8dedec33c94e415f1ad422e29a032c2449357357e5dd93f4c46a2fc5bebccaaa # shrinks to pieces = ["www.", "/", "file://", "www.", "rs", "rs", "rs", "https://", "https://"], cut = Index(4985606506407986924)
+cc aae87f75fc90f2ed136f5b49415a19ef1a1981bc95f435be40926116468de44c # shrinks to pieces = ["https://", "www.", "x", "x", "x", "x", "x", "www.", "x", "x", "x", "x", "x", "www.", "www.", "x", "x", "www.", "www."], cut = Index(12440827398548302253)

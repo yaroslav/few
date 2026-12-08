@@ -1,0 +1,215 @@
+name: Release
+
+# few for every system it is shipped for, attached to a GitHub Release:
+#   macOS        few-VERSION-universal-apple-darwin.tar.gz: Apple silicon
+#                and Intel in one binary, with the linker's ad-hoc
+#                signature, not notarized: Homebrew and mise install it as
+#                it is, and a copy downloaded in a browser runs once its
+#                quarantine is cleared (xattr -d com.apple.quarantine few)
+#   Linux glibc  few-VERSION-{x86_64,aarch64}-unknown-linux-gnu.tar.gz,
+#                built on Ubuntu 22.04 (glibc 2.35 and later)
+#   Linux musl   few-VERSION-{x86_64,aarch64}-unknown-linux-musl.tar.gz,
+#                static, and the .deb, .rpm and .apk made from it, which
+#                install on any distribution whatever its C library
+#   Windows      few-VERSION-x86_64-pc-windows-msvc.zip
+# with a .sha256 beside each; every archive holds README.md and LICENSE too.
+# It runs on a pushed v* tag, or by hand from the Actions tab (then labelled
+# v<version>-<commit> and marked a prerelease). Each job runs
+# scripts/pack-release.sh for its target, as on a machine by hand.
+#
+# A release that is no prerelease then goes to the AUR as few-bin, built
+# from the musl archives by scripts/aur-pkgbuild.sh. Pushing it takes the
+# secret AUR_SSH_KEY, the private half of an SSH key the AUR account holds;
+# without it the PKGBUILD is still made and built, and pushed nowhere.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (blank: v<version>-<commit>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  # The release is made once, before the builds, which only add to it.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+      prerelease: ${{ steps.name.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: few
+
+      - name: Name the release
+        id: name
+        working-directory: few
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            tag="$REF_NAME"
+            prerelease=false
+          else
+            tag="$INPUT_TAG"
+            if [ -z "$tag" ]; then
+              version="$(cargo metadata --no-deps --format-version 1 \
+                | jq -r '.packages[] | select(.name == "few") | .version')"
+              tag="v$version-$(git rev-parse --short=8 HEAD)"
+            fi
+            prerelease=true
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      - name: Make the release
+        working-directory: few
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.name.outputs.tag }}
+          PRERELEASE: ${{ steps.name.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG is there already: adding to it"
+            exit 0
+          fi
+          flags=(--target "$GITHUB_SHA" --title "few ${TAG#v}"
+            --generate-notes)
+          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+          gh release create "$TAG" "${flags[@]}"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: universal-apple-darwin
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: few
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: few
+
+      - name: Install toolchain
+        run: rustup show
+
+      - name: Install musl's C compiler
+        if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install nfpm
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=x86_64 ;;
+            aarch64) arch=arm64 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          url=https://github.com/goreleaser/nfpm/releases/download/v2.48.0
+          curl -fsSL "$url/nfpm_2.48.0_Linux_$arch.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/nfpm" nfpm
+          echo "$RUNNER_TEMP/nfpm" >> "$GITHUB_PATH"
+
+      - name: Build and pack
+        env:
+          TARGET: ${{ matrix.target }}
+          FEW_PACKAGES: "1"
+          FEW_PACK_README: "1"
+        run: scripts/pack-release.sh "$TARGET"
+
+      - name: Checksums
+        run: |
+          cd dist
+          for f in few*; do
+            if command -v sha256sum >/dev/null; then
+              sha256sum "$f"
+            else
+              shasum -a 256 "$f"
+            fi > "$f.sha256"
+          done
+
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber
+
+  # The AUR's few-bin: its PKGBUILD and .SRCINFO, made and built from the
+  # release on Arch Linux, then pushed with the AUR account's key.
+  aur:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+    steps:
+      - name: Install git, ssh and namcap
+        run: pacman -Syu --noconfirm --needed git openssh namcap
+
+      - uses: actions/checkout@v7
+        with:
+          path: few
+
+      # makepkg refuses root.
+      - name: Make and build the PKGBUILD
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          useradd --create-home builder
+          sudo -u builder few/scripts/aur-pkgbuild.sh "$TAG" "$URL" \
+            /home/builder/few-bin
+
+      - name: Push to the AUR
+        if: env.AUR_SSH_KEY != ''
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          # The key the AUR publishes on its front page, so nothing else is
+          # taken for it.
+          key=AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA
+          key+=/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+          echo "aur.archlinux.org ssh-ed25519 $key" > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/few-bin.git aur
+          made=/home/builder/few-bin
+          cp "$made/PKGBUILD" "$made/.SRCINFO" aur/
+          cd aur
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "The AUR has few ${TAG#v} already"
+            exit 0
+          fi
+          bot='github-actions[bot]'
+          git -c user.name="$bot" \
+            -c user.email="41898282+$bot@users.noreply.github.com" \
+            commit --quiet -m "few ${TAG#v}"
+          git push origin HEAD:master

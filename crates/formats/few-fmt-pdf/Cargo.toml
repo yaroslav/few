@@ -1,0 +1,49 @@
+[package]
+name = "few-fmt-pdf"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+flate2.workspace = true
+hayro.workspace = true
+hayro-jbig2.workspace = true
+few-doc = { path = "../../few-doc" }
+few-fmt-image = { path = "../few-fmt-image" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+lru.workspace = true
+ratatui-core.workspace = true
+regex.workspace = true
+siphasher.workspace = true
+
+[features]
+# Small PDFs built for tests, and handles the crate's own tests use to inject
+# slow drawing and to count how often a file is parsed.
+test-support = []
+
+[dev-dependencies]
+criterion.workspace = true
+# JPEG pictures made for the memory test.
+image.workspace = true
+# Every other format, to check which inputs a PDF's detection takes.
+few-fmt-csv = { path = "../few-fmt-csv" }
+few-fmt-man = { path = "../few-fmt-man" }
+few-fmt-pdf = { path = ".", features = ["test-support"] }
+few-fmt-syntax = { path = "../few-fmt-syntax" }
+few-fmt-text = { path = "../few-fmt-text" }
+proptest.workspace = true
+tempfile.workspace = true
+
+# The thread's CPU time, the work the tests of hostile files measure: a busy
+# machine stretches the time on the clock, never the work done.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
+
+[[bench]]
+name = "pdf"
+harness = false

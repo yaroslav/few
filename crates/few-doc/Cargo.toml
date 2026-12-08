@@ -1,0 +1,20 @@
+[package]
+name = "few-doc"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+csvwalker.workspace = true
+ratatui-core.workspace = true
+regex.workspace = true
+unicode-width.workspace = true
+unicode-segmentation.workspace = true
+lru.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

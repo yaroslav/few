@@ -1,0 +1,27 @@
+LSDEMO(1)                   General Commands Manual                  LSDEMO(1)
+
+[1mNAME[0m
+       lsdemo - list the entries of a directory, an example page
+
+[1mSYNOPSIS[0m
+       [1mlsdemo [22m[[1m-aFlr[22m] [[1m-c [4m[22mcolumns[24m] [[1m-s [4m[22msort_key[24m] [[1m-w [4m[22mwidth[24m]
+              [[4mdirectory[24m ...]
+
+[1mDESCRIPTION[0m
+       The [1mlsdemo [22mutility lists the entries of each [4mdirectory[24m named, or
+       of the current directory when none is named.
+
+       [1m-a     [22mInclude the entries whose names begin with a dot.
+
+       [1m-c [4m[22mcolumns[0m
+              Lay the entries out in at most [4mcolumns[24m columns.
+
+       [1m-s [4m[22msort_key[0m
+              Sort  the  entries by [4msort_key[24m, one of [1mby_name[22m, [1mby_size[22m or
+              [1mby_time[22m.
+
+[1mSEE ALSO[0m
+       [1mls[22m(1), [1mstat[22m(1), and the example site at
+       ]8;;https://example.net/lsdemo\https://example.net/lsdemo]8;;\.
+
+Example                         October 6, 2026                      LSDEMO(1)

@@ -1,0 +1,38 @@
+[package]
+name = "few-stream"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+few-doc = { path = "../few-doc" }
+lru.workspace = true
+memchr.workspace = true
+memmap2.workspace = true
+ratatui-core.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["pipe"] }
+
+# Copy-on-write clones of a file: `fclonefileat` on macOS, `FICLONE` on Linux.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+criterion.workspace = true
+# What bytes say in an encoding, for the tests of where lines are cut.
+encoding_rs.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "stream"
+harness = false
+
+[[bench]]
+name = "layout"
+harness = false

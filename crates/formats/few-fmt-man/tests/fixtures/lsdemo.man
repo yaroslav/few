@@ -1,0 +1,75 @@
+LSDEMO(1)                   General Commands Manual                  LSDEMO(1)
+
+NNAAMMEE
+     llssddeemmoo - list the entries of a directory, an example page
+
+SSYYNNOOPPSSIISS
+     llssddeemmoo [--aaFFllrr] [--cc _c_o_l_u_m_n_s] [--ss _s_o_r_t___k_e_y] [--ww _w_i_d_t_h] [_d_i_r_e_c_t_o_r_y _._._.]
+
+DDEESSCCRRIIPPTTIIOONN
+     The llssddeemmoo utility lists the entries of each _d_i_r_e_c_t_o_r_y named, or of the
+     current directory when none is named.  Entries are sorted by name unless
+     --ss asks for another key, and laid out in columns as wide as the terminal.
+
+     The options are as follows:
+
+     --aa      Include the entries whose names begin with a dot.
+
+     --cc _c_o_l_u_m_n_s
+             Lay the entries out in at most _c_o_l_u_m_n_s columns.  A value of 1
+             puts each entry on a line of its own.
+
+     --FF      Mark each entry with a character that tells its kind:
+
+             ++oo   a slash after a directory;
+
+             ++oo   an asterisk after a file that can be run;
+
+             ++oo   an at sign after a symbolic link;
+
+             ++oo   a vertical bar after a named pipe.
+
+     --ll      List one entry per line, with its kind, its size in bytes and the
+             time it was last changed.  Sizes are written as the --hh option of
+             other tools writes them only when LSDEMO_UNITS is set.
+
+     --rr      Reverse the order of the sort.
+
+     --ss _s_o_r_t___k_e_y
+             Sort the entries by _s_o_r_t___k_e_y, one of bbyy__nnaammee, bbyy__ssiizzee or bbyy__ttiimmee.
+             Entries that compare equal keep the order of their names.
+
+     --ww _w_i_d_t_h
+             Lay the entries out for a terminal _w_i_d_t_h columns wide, instead of
+             asking the terminal.
+
+     Text written in _bb_oo_ll_dd _ii_tt_aa_ll_ii_cc_ss is both bold and underlined in a terminal
+     that shows overstrikes.
+
+EENNVVIIRROONNMMEENNTT
+     COLUMNS       The width of the terminal, used when --ww is not given and
+                   the terminal cannot be asked.
+
+     LSDEMO_UNITS  When set, sizes are written with a unit suffix: K, M or G.
+
+EEXXIITT SSTTAATTUUSS
+     The llssddeemmoo utility exits 0 on success, and >0 if an error occurs.
+
+EEXXAAMMPPLLEESS
+     List the entries of the current directory, the most recently changed
+     first:
+
+           $ lsdemo -l -s by_time
+
+     List a directory in a single column:
+
+           $ lsdemo -c 1 /tmp
+
+SSEEEE AALLSSOO
+     ls(1), stat(1)
+
+HHIISSTTOORRYY
+     The llssddeemmoo utility is an example, written to show how a manual page
+     looks.
+
+Example                         October 6, 2026                      LSDEMO(1)

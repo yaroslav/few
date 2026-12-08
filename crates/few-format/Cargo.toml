@@ -1,0 +1,17 @@
+[package]
+name = "few-format"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+chardetng.workspace = true
+encoding_rs.workspace = true
+few-doc = { path = "../few-doc" }
+few-stream = { path = "../few-stream" }
+memchr.workspace = true
+thiserror.workspace = true

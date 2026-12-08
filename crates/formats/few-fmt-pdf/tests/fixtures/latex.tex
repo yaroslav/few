@@ -1,0 +1,61 @@
+\documentclass{article}
+\usepackage[OT1]{fontenc}
+\renewcommand{\rmdefault}{cmr}
+\renewcommand{\sfdefault}{cmss}
+\renewcommand{\ttdefault}{cmtt}
+\usepackage[hidelinks]{hyperref}
+\pagestyle{headings}
+\title{Reading a Typeset Page}
+\date{}
+\begin{document}
+\pagenumbering{roman}
+\maketitle
+\tableofcontents
+\newpage
+\pagenumbering{arabic}
+\section{Looks of the Words}
+Most of this page is set in the body font. Some words are \textbf{set in bold},
+some are \textit{set in italic}, and a command such as \texttt{least --help} is set
+in a typewriter face. A sentence long enough to wrap shows that paragraphs are joined
+again whatever the width of the window, and that words broken across two lines with
+a hyphen read whole. Uncharacteristically, incomprehensibilities notwithstanding,
+counterrevolutionaries institutionalised extraordinarily uncompromising
+misunderstandings internationally.
+
+\subsection{A List and Some Code}
+\begin{itemize}
+\item The first item of a list, long enough to run over onto a second line under its
+own text rather than under the bullet.
+\item The second item, with a list of its own:
+  \begin{itemize}
+  \item a deeper item;
+  \item another deeper item.
+  \end{itemize}
+\end{itemize}
+\begin{enumerate}
+\item A numbered step.
+\item Another numbered step.
+\end{enumerate}
+\begin{verbatim}
+fn main() {
+    let words = ["one", "two"];
+    let n     = words.len();
+    println!("{n}");
+}
+\end{verbatim}
+
+\section{Links and Pages}
+The project's page is at \url{https://example.com/project}, and
+\href{https://example.org/manual}{the manual} says more. Section~\ref{more} is on
+another page.
+
+\pdfbookmark[2]{A Bookmark Without a Line}{nowhere}
+A paragraph under a bookmark that names no line of the page.
+\newpage
+\section{More Pages}\label{more}
+This page has the same running header as the one before it, and its page number at
+the top, so neither shows in the text view.
+\newpage
+\section{A Heading Long Enough to Be Set Over Two Lines at the Top of the Last Page}
+A last short paragraph.
+\end{document}

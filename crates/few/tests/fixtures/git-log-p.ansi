@@ -1,0 +1,452 @@
+[33mcommit fbec3c812e38a7d7cffd9363a019a287aa11bd8c[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:24:01 2026 +0400
+
+    least: a file shown again starts its highlighting once
+    
+    Switching to a file that changed on disk while another was shown asked
+    for its highlighter (RestartStyling) and then, as the check read the
+    file again, for its count and highlighter anew: one highlighter started
+    only to be dropped. The check comes first now, and the file asks for
+    its count or its highlighting only if it wasn't read again.
+
+[1mdiff --git a/crates/least/src/app/tests/files_marks.rs b/crates/least/src/app/tests/files_marks.rs[m
+[1mindex d31174b..e6a5b1c 100644[m
+[1m--- a/crates/least/src/app/tests/files_marks.rs[m
+[1m+++ b/crates/least/src/app/tests/files_marks.rs[m
+[36m@@ -154,6 +154,28 @@[m [mfn a_file_is_counted_the_first_time_it_is_shown() {[m
+     assert_eq!(restarts(&press(&mut a, ":n")), vec![2]);[m
+ }[m
+ [m
+[32m+[m[32m/// A file shown again has its highlighting started again; one that changed[m
+[32m+[m[32m/// on disk meanwhile is read again, and counted and highlighted anew, once.[m
+[32m+[m[32m#[test][m
+[32m+[m[32mfn a_file_shown_again_starts_its_highlighting_once() {[m
+[32m+[m[32m    let disk = super::reload::Disk::new(lines_text(&refs(&numbered(50))));[m
+[32m+[m[32m    let other = file_over("b", mem(&refs(&numbered(10))), true);[m
+[32m+[m[32m    let mut a = App::new([m
+[32m+[m[32m        vec![disk.view("a"), other],[m
+[32m+[m[32m        opts_for(Preset::Default),[m
+[32m+[m[32m        (40, 10),[m
+[32m+[m[32m    );[m
+[32m+[m[32m    press(&mut a, ":n");[m
+[32m+[m[32m    let out = press(&mut a, ":p");[m
+[32m+[m[32m    assert_eq!((restarts(&out), restyles(&out)), (vec![], vec![0]));[m
+[32m+[m
+[32m+[m[32m    press(&mut a, ":n");[m
+[32m+[m[32m    disk.replace(lines_text(&refs(&numbered(60))));[m
+[32m+[m[32m    let out = press(&mut a, ":p");[m
+[32m+[m[32m    assert_eq!(a.message(), Some("The file changed on disk, reloaded"));[m
+[32m+[m[32m    assert_eq!((restarts(&out), restyles(&out)), (vec![0], vec![]));[m
+[32m+[m[32m}[m
+[32m+[m
+ #[test][m
+ fn a_message_shown_before_the_first_frame_lasts_until_a_key() {[m
+     let mut a = app_with(&refs(&numbered(20)), 80, 10, Preset::Default);[m
+[1mdiff --git a/crates/least/src/app/tests/mod.rs b/crates/least/src/app/tests/mod.rs[m
+[1mindex a12437d..cea830b 100644[m
+[1m--- a/crates/least/src/app/tests/mod.rs[m
+[1m+++ b/crates/least/src/app/tests/mod.rs[m
+[36m@@ -226,6 +226,16 @@[m [mfn counts(c: &[Command]) -> Vec<(u64, String)> {[m
+         .collect()[m
+ }[m
+ [m
+[32m+[m[32m/// The files whose highlighting alone starts again.[m
+[32m+[m[32mfn restyles(c: &[Command]) -> Vec<usize> {[m
+[32m+[m[32m    c.iter()[m
+[32m+[m[32m        .filter_map(|x| match x {[m
+[32m+[m[32m            Command::RestartStyling { file } => Some(*file),[m
+[32m+[m[32m            _ => None,[m
+[32m+[m[32m        })[m
+[32m+[m[32m        .collect()[m
+[32m+[m[32m}[m
+[32m+[m
+ fn restarts(c: &[Command]) -> Vec<usize> {[m
+     c.iter()[m
+         .filter_map(|x| match x {[m
+[1mdiff --git a/crates/least/src/app/view.rs b/crates/least/src/app/view.rs[m
+[1mindex 1890c13..cdfa6a3 100644[m
+[1m--- a/crates/least/src/app/view.rs[m
+[1m+++ b/crates/least/src/app/view.rs[m
+[36m@@ -98,18 +98,26 @@[m [mimpl App {[m
+         // is joined), and takes up again from where it got to when shown.[m
+         self.files[self.current].highlighter = None;[m
+         self.current = target;[m
+[31m-        if std::mem::replace(&mut self.files[target].shown, true) {[m
+[31m-            out.push(Command::RestartStyling { file: target });[m
+[31m-        } else {[m
+[31m-            out.push(Command::RestartIndexing { file: target });[m
+[31m-        }[m
+[32m+[m[32m        let first = !std::mem::replace(&mut self.files[target].shown, true);[m
+         self.redraw = true;[m
+         self.anim.start_effect([m
+             self.colors.both(),[m
+             self.content_area(),[m
+             Effects::file_switched,[m
+         );[m
+[31m-        // It may have changed while another file was shown.[m
+[32m+[m[32m        // It may have changed while another file was shown: read again, it[m
+[32m+[m[32m        // is counted and highlighted anew already.[m
+[32m+[m[32m        let before = out.len();[m
+         self.check_file(out);[m
+[32m+[m[32m        let reread = out[before..][m
+[32m+[m[32m            .iter()[m
+[32m+[m[32m            .any(|c| matches!(c, Command::RestartIndexing { file } if *file == target));[m
+[32m+[m[32m        if !reread {[m
+[32m+[m[32m            out.push(if first {[m
+[32m+[m[32m                Command::RestartIndexing { file: target }[m
+[32m+[m[32m            } else {[m
+[32m+[m[32m                Command::RestartStyling { file: target }[m
+[32m+[m[32m            });[m
+[32m+[m[32m        }[m
+     }[m
+ }[m
+
+[33mcommit 90dcbeeb0608d6019b732ca671e7845549787432[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:23:09 2026 +0400
+
+    least: "(stopped)" lasts only until highlighting starts again
+    
+    The = box tied "(stopped)" to the last failure said, which is kept so a
+    highlighter restarted into the same failure doesn't say it again; so
+    after follow mode restarted a highlighter that then worked, the box
+    still said stopped. A flag of its own is set by every failure, said or
+    not, and cleared when a highlighter is started or the file is read
+    again.
+
+[1mdiff --git a/README.md b/README.md[m
+[1mindex c609798..e958753 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -177,7 +177,8 @@[m [mturns that off, and `--scrollbar` adds a scrollbar for long files.[m
+ Source code and markdown are highlighted. least picks the language from the file name, or from[m
+ the first line (a `#!` line, for example), so there is nothing to set up. `=` shows the language[m
+ of the file you are reading, or `plain text`; `Rust (stopped)` means highlighting stopped (least[m
+[31m-said why when it happened) and the colours are no longer kept right.[m
+[32m+[m[32msaid why when it happened) and the colours are no longer kept right, until it starts again or the[m
+[32m+[m[32mfile is read again.[m
+ [m
+ Comments and strings that run over several lines are coloured right everywhere in the file. least[m
+ works the colours out in the background, from the top, for the file you are reading only (with[m
+[1mdiff --git a/crates/least/src/app/compose.rs b/crates/least/src/app/compose.rs[m
+[1mindex ec7c473..daa7177 100644[m
+[1m--- a/crates/least/src/app/compose.rs[m
+[1m+++ b/crates/least/src/app/compose.rs[m
+[36m@@ -563,9 +563,10 @@[m [mimpl App {[m
+             .total_lines()[m
+             .map_or_else(|| "counting…".to_owned(), |n| n.to_string());[m
+         rows.push(("Lines", lines));[m
+[31m-        // After a failure was said, the colours are no longer kept right.[m
+[32m+[m[32m        // After a failure, until a highlighter is started again, the colours[m
+[32m+[m[32m        // are no longer kept right.[m
+         let syntax = match fv.on_disk.as_ref().and_then(OnDisk::language) {[m
+[31m-            Some(name) if fv.styling_failure.is_some() => format!("{name} (stopped)"),[m
+[32m+[m[32m            Some(name) if fv.styling_stopped => format!("{name} (stopped)"),[m
+             Some(name) => name,[m
+             None => "plain text".to_owned(),[m
+         };[m
+[1mdiff --git a/crates/least/src/app/file.rs b/crates/least/src/app/file.rs[m
+[1mindex 360728c..c5f7df1 100644[m
+[1m--- a/crates/least/src/app/file.rs[m
+[1m+++ b/crates/least/src/app/file.rs[m
+[36m@@ -33,6 +33,10 @@[m [mpub struct FileView {[m
+     /// The last highlighting failure said, so a highlighter started again[m
+     /// into the same failure does not say it again.[m
+     pub(super) styling_failure: Option<String>,[m
+[32m+[m[32m    /// Highlighting failed (said or not), and since then neither was a[m
+[32m+[m[32m    /// highlighter started nor the file read again: the colours are no[m
+[32m+[m[32m    /// longer kept right.[m
+[32m+[m[32m    pub(super) styling_stopped: bool,[m
+     /// Keyed by block id only, so each file needs its own.[m
+     pub(super) layouts: LayoutCache,[m
+     /// The last read error shown, so a block failing on every frame is[m
+[36m@@ -63,6 +67,7 @@[m [mimpl FileView {[m
+             highlighter: None,[m
+             styled: 0,[m
+             styling_failure: None,[m
+[32m+[m[32m            styling_stopped: false,[m
+             layouts: LayoutCache::new(LAYOUT_CACHE),[m
+             last_error: None,[m
+             indexed: None,[m
+[36m@@ -100,13 +105,17 @@[m [mimpl FileView {[m
+     }[m
+ [m
+     /// Stops the highlighter, then keeps the one `start` returns: never two[m
+[31m-    /// at once on one document.[m
+[32m+[m[32m    /// at once on one document. One started is at work: highlighting no[m
+[32m+[m[32m    /// longer counts as stopped.[m
+     pub(super) fn restart_highlighter([m
+         &mut self,[m
+         start: impl FnOnce(&dyn Document) -> Option<Background>,[m
+     ) {[m
+         self.highlighter = None;[m
+         self.highlighter = start(&*self.doc);[m
+[32m+[m[32m        if self.highlighter.is_some() {[m
+[32m+[m[32m            self.styling_stopped = false;[m
+[32m+[m[32m        }[m
+     }[m
+ [m
+     /// Whether a line counter is running for the file.[m
+[1mdiff --git a/crates/least/src/app/mod.rs b/crates/least/src/app/mod.rs[m
+[1mindex 248f863..844e0b1 100644[m
+[1m--- a/crates/least/src/app/mod.rs[m
+[1m+++ b/crates/least/src/app/mod.rs[m
+[36m@@ -595,6 +595,7 @@[m [mimpl App {[m
+         let Some(fv) = self.files.get_mut(file) else {[m
+             return;[m
+         };[m
+[32m+[m[32m        fv.styling_stopped = true;[m
+         if fv.styling_failure.as_ref() == Some(&reason) {[m
+             return;[m
+         }[m
+[1mdiff --git a/crates/least/src/app/reload.rs b/crates/least/src/app/reload.rs[m
+[1mindex 4cb0d75..7b8e208 100644[m
+[1m--- a/crates/least/src/app/reload.rs[m
+[1m+++ b/crates/least/src/app/reload.rs[m
+[36m@@ -249,6 +249,7 @@[m [mimpl App {[m
+         fv.doc = doc;[m
+         // A failure of the old text's highlighting is not the new one's.[m
+         fv.styling_failure = None;[m
+[32m+[m[32m        fv.styling_stopped = false;[m
+         // Matches show again once a search runs in the new text.[m
+         self.search.clear_highlight();[m
+         let dropped = self.reloaded(Change::Any, out);[m
+[1mdiff --git a/crates/least/src/app/tests/keys.rs b/crates/least/src/app/tests/keys.rs[m
+[1mindex aef21ab..b4a4ac8 100644[m
+[1m--- a/crates/least/src/app/tests/keys.rs[m
+[1m+++ b/crates/least/src/app/tests/keys.rs[m
+[36m@@ -769,7 +769,7 @@[m [mfn the_info_box_names_the_language_or_says_plain_text() {[m
+         file: 0,[m
+         reason: "Highlighting failed: it broke".to_owned(),[m
+     };[m
+[31m-    feed(&mut a, [failed]);[m
+[32m+[m[32m    feed(&mut a, [failed.clone()]);[m
+     let syntax_row = |a: &mut App| {[m
+         press(a, "=");[m
+         let f = frame(a);[m
+[36m@@ -778,9 +778,24 @@[m [mfn the_info_box_names_the_language_or_says_plain_text() {[m
+     };[m
+     let row = syntax_row(&mut a).unwrap();[m
+     assert!(row.contains("Syntax    Rust (stopped) "), "{row:?}");[m
+[32m+[m[32m    // Started again (follow mode does that as the file grows), it is at work.[m
+[32m+[m[32m    a.restart_highlighter(0, |doc| doc.start_styling(Arc::new(|_| {})));[m
+[32m+[m[32m    let row = syntax_row(&mut a).unwrap();[m
+[32m+[m[32m    assert!([m
+[32m+[m[32m        row.contains("Syntax    Rust ") && !row.contains("stopped"),[m
+[32m+[m[32m        "{row:?}"[m
+[32m+[m[32m    );[m
+[32m+[m[32m    // It stops the same way again: not said again, but stopped all the same.[m
+[32m+[m[32m    feed(&mut a, [failed]);[m
+[32m+[m[32m    assert_eq!(a.message(), None);[m
+[32m+[m[32m    let row = syntax_row(&mut a).unwrap();[m
+[32m+[m[32m    assert!(row.contains("Syntax    Rust (stopped) "), "{row:?}");[m
+     press(&mut a, "r");[m
+     let row = syntax_row(&mut a).unwrap();[m
+[31m-    assert!(row.contains("Syntax    Rust "), "{row:?}");[m
+[32m+[m[32m    assert!([m
+[32m+[m[32m        row.contains("Syntax    Rust ") && !row.contains("stopped"),[m
+[32m+[m[32m        "{row:?}"[m
+[32m+[m[32m    );[m
+     let _ = std::fs::remove_dir_all(&dir);[m
+ }[m
+ [m
+
+[33mcommit db75e32dbbe6826fa02b56b19e0ef31071a8698b[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:21:38 2026 +0400
+
+    README: a key waits for one line at most; the cap is 64 MiB
+
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 0f9c517..c609798 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -187,12 +187,12 @@[m [mthe screens above and below, so paging and scrolling don't wait for them.[m
+ After a jump far into a big file, lines may show guessed colours until that background pass gets[m
+ there; they are then put right on screen, without a key press. In a big file that can take a[m
+ while: code goes at about a megabyte and a half a second, markdown far slower (minutes for a file[m
+[31m-of tens of megabytes). In files over 64 MB, lines past the first 64 MB are highlighted each on its[m
+[31m-own.[m
+[32m+[m[32mof tens of megabytes). In files over 64 MiB, lines past the first 64 MiB are highlighted each on[m
+[32m+[m[32mits own.[m
+ [m
+[31m-Some lines are slow to highlight, such as long lines of data in YAML. They never hold up a key: a[m
+[31m-screen of them is shown at once, plain where there was no time to colour it yet, and coloured line[m
+[31m-by line right after. Lines over 4 KiB are shown plain.[m
+[32m+[m[32mSome lines are slow to highlight, such as long lines of data in YAML. A key waits at most for the[m
+[32m+[m[32mone line being coloured: a screen of them is shown at once, plain where there was no time to colour[m
+[32m+[m[32mit yet, and coloured line by line right after. Lines over 4 KiB are shown plain.[m
+ [m
+ - The default colours, `ansi`, are your terminal's own 16 colours, so highlighting follows your[m
+   terminal's theme. `--syntax-theme NAME` picks a full-colour theme instead, for example[m
+
+[33mcommit 1d8249949613eab4f7fc65bb8ce53595b7df8208[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:21:28 2026 +0400
+
+    least-doc, least: the styling budget counts reading a block and its replay
+    
+    The docs said reading didn't count, but what spend_styling times is the
+    whole styling of a block: finding and reading it, and any replay before
+    it. Laying out, drawing and waiting are what doesn't count.
+
+[1mdiff --git a/crates/least-doc/src/budget.rs b/crates/least-doc/src/budget.rs[m
+[1mindex 5a71f88..6c5ee2b 100644[m
+[1m--- a/crates/least-doc/src/budget.rs[m
+[1m+++ b/crates/least-doc/src/budget.rs[m
+[36m@@ -4,9 +4,11 @@[m
+ //! a screen of costly lines is drawn at once; the block is styled when there[m
+ //! is time again.[m
+ //![m
+[31m-//! Only styling counts, not reading, laying out or waiting; and the budget is[m
+[31m-//! the calling thread's own: a document styling on another thread (its[m
+[31m-//! highlighter) is never held to it.[m
+[32m+[m[32m//! What counts is the time a document takes over styling a block, reading it[m
+[32m+[m[32m//! and any replay included; laying out, drawing and waiting (for a thread to[m
+[32m+[m[32m//! end, or while least is suspended) don't. The budget is the calling[m
+[32m+[m[32m//! thread's own: a document styling on another thread (its highlighter) is[m
+[32m+[m[32m//! never held to it.[m
+ [m
+ use std::cell::Cell;[m
+ use std::time::{Duration, Instant};[m
+[36m@@ -30,8 +32,9 @@[m [mpub fn style_within(budget: Option<Duration>) {[m
+     SPENT.set(Duration::ZERO);[m
+ }[m
+ [m
+[31m-/// Runs `style`, a document styling a block on this thread, unless this[m
+[31m-/// thread's budget is spent, and adds the time it takes to what is spent.[m
+[32m+[m[32m/// Runs `style`, a document styling a block on this thread (reading it and[m
+[32m+[m[32m/// any replay included), unless this thread's budget is spent, and adds the[m
+[32m+[m[32m/// time it takes to what is spent.[m
+ /// `None` when the budget is spent: the document then hands the block out[m
+ /// plain and keeps nothing of it, and the block counts as deferred[m
+ /// ([`take_styling_deferred`]). Styling that starts is never cut short, so a[m
+[1mdiff --git a/crates/least/src/app/mod.rs b/crates/least/src/app/mod.rs[m
+[1mindex 4ed8d51..248f863 100644[m
+[1m--- a/crates/least/src/app/mod.rs[m
+[1m+++ b/crates/least/src/app/mod.rs[m
+[36m@@ -274,8 +274,9 @@[m [mimpl App {[m
+ [m
+     /// The work toward the next frame starts (an event came, or least[m
+     /// starts): until that frame is composed, blocks are styled on this[m
+[31m-    /// thread only until the styling budget is spent (time styling, not[m
+[31m-    /// reading or waiting). Past it, they are laid out and drawn as plain[m
+[32m+[m[32m    /// thread only until the styling budget is spent (time styling blocks,[m
+[32m+[m[32m    /// reading them and any replay included, not waiting). Past it, they are[m
+[32m+[m[32m    /// laid out and drawn as plain[m
+     /// text (the same text, so nothing moves when they are coloured), and[m
+     /// idle turns style them, the ones on screen first. Without it, a frame[m
+     /// styles all it shows.[m
+
+[33mcommit ef382343104ba149670f834bb0f5dc2e983d9364[m
+Author: Anonymous <anonymous@example.net>
+Date:   Mon Oct 5 16:21:07 2026 +0400
+
+    least: -F copies the bytes when a highlighted file couldn't be shown
+    
+    A fitting highlighted file whose screen met a read error or a styler
+    panic printed a reversed "Can't read" row with exit 0, or plain text
+    without a word. It now falls back to the byte copy, which says a read
+    error and exits 1 as before.
+
+[1mdiff --git a/crates/least/src/startup.rs b/crates/least/src/startup.rs[m
+[1mindex c0257fe..29d0a25 100644[m
+[1m--- a/crates/least/src/startup.rs[m
+[1m+++ b/crates/least/src/startup.rs[m
+[36m@@ -272,8 +272,8 @@[m [menum CopyError {[m
+     Write(io::Error),[m
+ }[m
+ [m
+[31m-/// Cat mode (and `-F` for a file not highlighted): every file's bytes,[m
+[31m-/// unchanged. A reader that went away (EPIPE) ends it quietly with 0; other[m
+[32m+[m[32m/// Cat mode (and `-F` for a file not shown highlighted): every file's[m
+[32m+[m[32m/// bytes, unchanged. A reader that went away (EPIPE) ends it quietly with 0; other[m
+ /// errors are reported and exit 1.[m
+ fn cat<W: Write>(files: &[Opened], out: &mut W, err: &mut dyn Write) -> u8 {[m
+     let mut code = 0;[m
+[36m@@ -308,7 +308,8 @@[m [mfn finish_writing(written: io::Result<()>, code: u8, err: &mut dyn Write) -> u8[m
+ [m
+ /// `-F` with a file that fits on the terminal: a highlighted file is printed[m
+ /// coloured, as least shows it; any other is copied byte for byte, as in cat[m
+[31m-/// mode.[m
+[32m+[m[32m/// mode, and so is a highlighted one that could not be read or styled, so its[m
+[32m+[m[32m/// failure is said (or the bytes shown) as cat mode does.[m
+ fn print_fitting<W: Write>([m
+     files: &[Opened],[m
+     size: (u16, u16),[m
+[36m@@ -323,6 +324,10 @@[m [mfn print_fitting<W: Write>([m
+         return cat(files, out, err);[m
+     }[m
+     let bytes = coloured_screen(&*only.doc, size, opts);[m
+[32m+[m[32m    let read_error = only.doc.take_error().is_some();[m
+[32m+[m[32m    if read_error | only.doc.take_styling_failure().is_some() {[m
+[32m+[m[32m        return cat(files, out, err);[m
+[32m+[m[32m    }[m
+     finish_writing(out.write_all(&bytes).and_then(|()| out.flush()), 0, err)[m
+ }[m
+ [m
+[36m@@ -771,6 +776,63 @@[m [mmod tests {[m
+         assert!(!fits_on_screen(&files, (80, 24), &bare));[m
+     }[m
+ [m
+[32m+[m[32m    /// A store of `len` bytes that can't be read.[m
+[32m+[m[32m    struct Unreadable {[m
+[32m+[m[32m        len: u64,[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    impl least_stream::ByteStore for Unreadable {[m
+[32m+[m[32m        fn len(&self) -> u64 {[m
+[32m+[m[32m            self.len[m
+[32m+[m[32m        }[m
+[32m+[m[32m        fn read_at(&self, _: u64, _: &mut [u8]) -> io::Result<usize> {[m
+[32m+[m[32m            Err(io::Error::other("disk on fire"))[m
+[32m+[m[32m        }[m
+[32m+[m[32m        fn refresh(&self) -> io::Result<least_doc::Refresh> {[m
+[32m+[m[32m            Ok(least_doc::Refresh::Unchanged)[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    #[test][m
+[32m+[m[32m    fn f_copies_the_bytes_when_the_screen_could_not_be_shown_as_least_shows_it() {[m
+[32m+[m[32m        use crate::test_styler::{BOOM, Depth, Explodes, depth_doc};[m
+[32m+[m
+[32m+[m[32m        recover_styler_panics();[m
+[32m+[m[32m        let dir = Dir::new("f-fallback");[m
+[32m+[m[32m        let code = b"fn main() {}\n";[m
+[32m+[m[32m        let path = dir.file("code.rs", code);[m
+[32m+[m[32m        // A styler that panics on the screen, and text that can't be read.[m
+[32m+[m[32m        let boom = format!("{{\n{BOOM}\n}}\n").into_bytes();[m
+[32m+[m[32m        let docs: [Arc<dyn Document>; 2] = [[m
+[32m+[m[32m            depth_doc::<4096>(boom, Depth::new(Explodes::Showing)),[m
+[32m+[m[32m            Arc::new(StreamDocument::new([m
+[32m+[m[32m                Arc::new(Unreadable { len: 20 }),[m
+[32m+[m[32m                PlainStyler,[m
+[32m+[m[32m            )),[m
+[32m+[m[32m        ];[m
+[32m+[m[32m        for (what, doc) in ["a styler panic", "a read error"].into_iter().zip(docs) {[m
+[32m+[m[32m            // Highlighted, as far as least knows.[m
+[32m+[m[32m            let origin = FileOrigin::new(path.clone());[m
+[32m+[m[32m            origin.open().unwrap();[m
+[32m+[m[32m            let file = Opened {[m
+[32m+[m[32m                origin,[m
+[32m+[m[32m                doc,[m
+[32m+[m[32m                stamp: Err(LookError::Other("in memory".to_owned())),[m
+[32m+[m[32m            };[m
+[32m+[m[32m            let (mut out, mut err) = (Vec::new(), Vec::new());[m
+[32m+[m[32m            let opts = Options::default();[m
+[32m+[m[32m            let code_out = print_fitting([m
+[32m+[m[32m                std::slice::from_ref(&file),[m
+[32m+[m[32m                (80, 24),[m
+[32m+[m[32m                &opts,[m
+[32m+[m[32m                &mut out,[m
+[32m+[m[32m                &mut err,[m
+[32m+[m[32m            );[m
+[32m+[m[32m            assert_eq!(code_out, 0, "{what}");[m
+[32m+[m[32m            assert_eq!(out, code, "{what}: the file's bytes");[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+[32m+[m
+     // ---- a styler's panic ----[m
+ [m
+     #[test][m

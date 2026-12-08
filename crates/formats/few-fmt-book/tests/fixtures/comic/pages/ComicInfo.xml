@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Title>The Lighthouse Keeper</Title>
+  <Series>Small Comics</Series>
+  <Number>3</Number>
+  <Writer>A. Writer</Writer>
+  <LanguageISO>en</LanguageISO>
+  <Manga>YesAndRightToLeft</Manga>
+  <Pages>
+    <Page Image="0" Type="FrontCover" />
+    <Page Image="7" Bookmark="Chapter 2" />
+  </Pages>
+</ComicInfo>

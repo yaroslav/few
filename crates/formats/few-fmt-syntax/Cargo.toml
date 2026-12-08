@@ -1,0 +1,28 @@
+[package]
+name = "few-fmt-syntax"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+few-doc = { path = "../../few-doc" }
+few-fmt-text = { path = "../few-fmt-text" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+ratatui-core.workspace = true
+syntect.workspace = true
+two-face.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+# Tests build small syntaxes of their own from YAML.
+syntect = { workspace = true, features = ["yaml-load"] }
+
+[[bench]]
+name = "syntax"
+harness = false

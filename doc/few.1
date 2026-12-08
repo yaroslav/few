@@ -1,0 +1,822 @@
+.\" The manual page of few. Every option and start command --help lists,
+.\" and every key of both presets, has its entry here: the few crate's
+.\" tests (startup/tests/man_page.rs) check that, and mandoc -T lint
+.\" checks the markup. ASCII only; an option's dashes are written \-.
+.TH FEW 1 2026-12-06 "few 0.1.0" "User Commands"
+.SH NAME
+few \- an omnivorous terminal reader and pager
+.SH SYNOPSIS
+.B few
+.RI [ OPTIONS ]
+.RI [ FILE ...]
+.br
+.I command
+|
+.B few
+.RI [ OPTIONS ]
+.br
+.B few \-\-generate\-config\-file
+.br
+.B few
+.BR \-\-list\-languages " | " \-\-list\-syntax\-themes
+.br
+.B few
+.BR \-\-help " | " \-\-version
+.SH DESCRIPTION
+.B few
+shows files, and what other programs print, in the terminal a screen at a
+time, and pages them as
+.BR less (1)
+does.
+It reads each
+.I FILE
+in turn, or standard input when no
+.I FILE
+is given or a
+.I FILE
+is
+.BR \- .
+What comes through a pipe shows as it arrives.
+.PP
+Each kind of file shows as itself: text and source code, highlighted;
+other programs' colours and man pages; CSV and TSV files as tables;
+pictures, drawn where the terminal can draw them; the pages of PDF and
+DjVu files, or the text read from them; EPUB, FB2, MOBI and AZW3 books;
+CBZ, CB7 and CBT comics; web pages and markdown, laid out; and gzip,
+bzip2, xz, lzma, zstd and lz4 files as what they hold.
+.B few \-\-help
+lists every format.
+A file few doesn't show itself goes through the
+.B LESSOPEN
+preprocessor when one is set.
+.PP
+When standard output is not a terminal,
+.B few
+copies its input as
+.BR cat (1)
+does: a file's bytes as they are, a compressed file unpacked, and what
+.B LESSOPEN
+makes of a file few doesn't show itself.
+With
+.BR \-F ,
+it prints what fits on one screen and exits, and pages anything longer.
+.PP
+Press \fB?\fR in few for its keys.
+Two sets of keys and looks are built in: few's own, and those of less
+.RB ( "\-\-preset less" ).
+.SH OPTIONS
+Options are read from
+.BR $LESS ,
+the config file,
+.BR $FEW ,
+then the command line; a later one wins.
+.SS Reading
+.TP
+\fB\-F\fR, \fB\-\-quit\-if\-one\-screen\fR
+Print what fits on one screen and exit; page anything longer.
+Output still arriving is waited for first; with
+.B \-X
+it shows as it comes, until it no longer fits (not with
+.BR "\-\-preset less" ).
+.TP
+\fB\-X\fR, \fB\-\-no\-init\fR
+Leave the last screen on the terminal at exit.
+.TP
+\fB\-S\fR, \fB\-\-chop\-long\-lines\fR
+Cut long lines at the window's edge instead of wrapping them; the
+sideways keys scroll.
+.TP
+\fB\-\-wordwrap\fR
+Wrap long lines between words.
+.TP
+\fB\-N\fR, \fB\-\-LINE\-NUMBERS\fR, \fB\-\-number\fR
+Show line numbers.
+.TP
+\fB\-x\fR \fIN\fR, \fB\-\-tabs\fR \fIN\fR
+Tab stops every
+.I N
+columns (default 8).
+.TP
+\fB\-\-match\-shift\fR=\fIN\fR|.\fIN\fR
+Where a search match lands when long lines are cut:
+.I N
+columns from the left, or
+.RI . N ,
+a fraction of the width
+.RB ( .5
+is half).
+The default is
+.BR .33 .
+.TP
+\fB\-i\fR, \fB\-\-ignore\-case\fR
+Ignore case unless the pattern has a capital letter.
+.TP
+\fB\-I\fR, \fB\-\-IGNORE\-CASE\fR
+Always ignore case.
+.TP
+\fB\-K\fR, \fB\-\-quit\-on\-intr\fR
+Make
+.B Ctrl+C
+quit, also with
+.BR "\-\-preset less" .
+.TP
+\fB\-p\fR \fIPATTERN\fR
+Start at the first match of
+.IR PATTERN .
+.TP
+\fB\-\-preset\fR \fBdefault\fR|\fBless\fR
+The keys and looks of few (the default), or of less.
+.TP
+\fB\-L\fR, \fB\-\-no\-lessopen\fR
+Don't run the
+.B LESSOPEN
+preprocessor.
+.TP
+\fB\-\-encoding\fR \fINAME\fR
+The text's encoding:
+.B auto
+(the default) tells it from the text, or a name such as
+.B windows\-1251
+or
+.BR shift_jis .
+.TP
+\fB\-\-article\fR
+Show a web page as its article alone, without its menus and sidebars.
+.TP
+\fB\-\-markdown\-opens\fR \fIVIEW\fR
+Open markdown files as their
+.B preview
+(the default, laid out) or their
+.B source
+(as written).
+.SS Highlighting and colours
+.TP
+\fB\-l\fR \fILANG\fR, \fB\-\-language\fR \fILANG\fR
+Show every file as the language
+.IR LANG .
+.TP
+\fB\-\-syntax\-theme\fR \fINAME\fR
+The colour theme for highlighting and man pages.
+The default,
+.BR ansi ,
+uses the terminal's own colours.
+.TP
+\fB\-\-format\fR \fINAME\fR
+Show every file one way:
+.B text
+(no highlighting or colours),
+.B syntax
+(the default: each file as what it is),
+.B ansi
+(coloured text),
+.BR man ,
+.B csv
+(a table),
+.BR pdf ,
+.BR djvu ,
+.B comic
+(any zip, 7z or tar of pictures),
+.BR html ,
+.BR markdown ,
+.BR epub ,
+.B fb2
+or
+.BR mobi .
+.TP
+\fB\-r\fR, \fB\-\-raw\-control\-chars\fR
+Show other programs' colour codes and a man page's backspaces as codes
+.RB ( \(ha[[33m ,
+.BR N\(haHN ).
+.B \-R
+(\fB\-\-RAW\-CONTROL\-CHARS\fR) shows the colours again, the default.
+.TP
+\fB\-\-list\-languages\fR
+List the languages for
+.B \-l
+and exit.
+.TP
+\fB\-\-list\-syntax\-themes\fR
+List the themes for
+.B \-\-syntax\-theme
+and exit.
+.SS Looks and terminal
+.TP
+\fB\-\-no\-animation\fR
+Move at once, without gliding; animated pictures show their first frame.
+.TP
+\fB\-\-no\-mouse\fR
+Leave the mouse wheel to the terminal.
+.TP
+\fB\-\-no\-hints\fR
+No keys at the bottom of the screen, and no keys line unless
+.B \-\-keys\-line
+asks for it.
+.TP
+\fB\-\-no\-progress\fR
+No progress bar in the terminal's window.
+.TP
+\fB\-\-no\-title\fR
+Leave the terminal's title alone.
+.TP
+\fB\-\-no\-edge\-fade\fR
+No fading where the text goes on past the window's edge.
+.TP
+\fB\-\-no\-status\-line\fR
+No status line or keys line: the text fills the window.
+.TP
+\fB\-\-no\-keys\-line\fR
+One bottom row: the keys sit at the right of the status line, as in the
+less preset.
+.TP
+\fB\-\-keys\-line\fR
+The keys line under the status line, also in the less preset.
+.TP
+\fB\-\-no\-links\fR
+Leave web addresses and file names as plain text.
+Links other programs print stay links.
+.TP
+\fB\-\-scrollbar\fR
+Show a scrollbar for long files.
+.TP
+\fB\-\-images\fR \fIHOW\fR
+How to show pictures:
+.B auto
+(the default) asks the terminal what it can do;
+.BR kitty ,
+.B iterm2
+and
+.B sixel
+draw that way without asking;
+.B off
+never shows them.
+.TP
+\fB\-\-image\-scale\fR \fBauto\fR|\fIN\fR
+How many screen pixels one picture pixel takes,
+.I N
+from 1 to 3;
+.B auto
+(the default) asks the display, or guesses.
+.TP
+\fB\-\-csv\-separator\fR \fICHAR\fR
+For tables: the character between fields.
+.B auto
+(the default) finds it; or give
+.B tab
+or one character such as
+.BR ; ,
+not a quote.
+.TP
+\fB\-\-csv\-header\fR \fBauto\fR|\fByes\fR|\fBno\fR
+For tables: whether the first row names the columns.
+.B auto
+(the default) decides from the rows.
+.TP
+\fB\-\-table\-column\-width\fR \fIN\fR
+For tables: the widest a column grows, as a percentage of the width, 1 to
+100 (default 40).
+.TP
+\fB\-\-table\-row\-height\fR \fIN\fR
+For tables: the tallest a row grows, as a percentage of the height, 1 to
+100 (default 20).
+.TP
+\fB\-\-table\-stripes\fR
+For tables: every other row on a faint background.
+.TP
+\fB\-\-page\-margin\-rows\fR \fIN\fR
+For pages drawn as pictures (a PDF's, a DjVu's): the blank rows above
+and below each page, 0 to 10 (default 1).
+.TP
+\fB\-\-page\-margin\-cols\fR \fIN\fR
+For pages drawn as pictures: the blank columns either side of the pages,
+0 to 20 (default 2).
+.SS Other
+.TP
+\fB\-\-config\-file\fR
+Show where the config file is and exit.
+.TP
+\fB\-\-generate\-config\-file\fR
+Write a commented config file there, with every setting, and exit.
+It asks before replacing a file that is there.
+.TP
+\fB\-?\fR, \fB\-\-help\fR
+Show the options and the formats few reads, and exit.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Show the version and exit.
+.PP
+Options of less that few doesn't know are accepted and ignored, so
+programs that start a pager with less's options keep working.
+Long options of less may be shortened as in less
+.RB ( \-\-chop );
+few's own are written whole.
+On the command line, a long option that is neither few's nor less's is an
+error; in
+.B $LESS
+and
+.B $FEW
+it is ignored.
+.BI \-+ X
+puts option
+.I X
+back to its default: with git's
+.BR LESS=FRX ,
+.B few \-+F
+pages short output too.
+.SH START COMMANDS
+A command after a
+.B +
+runs as few starts.
+.TP
+\fB+\fR\fIN\fR
+Start at line
+.IR N .
+.TP
+\fB+/\fR\fIPATTERN\fR
+Start at the first match of
+.IR PATTERN .
+.TP
+.B +G
+Start at the end.
+.TP
+.B +F
+Start at the end and follow the file as it grows.
+.SH KEYS
+Press \fB?\fR in few for the keys of what it shows.
+A number typed before a key repeats it or gives it a target:
+.B 3j
+goes three lines down,
+.B 120g
+to line 120,
+.B 50%
+to the middle.
+In a picture, in the pages of a PDF, a DjVu file or a comic, and in a
+book while its cover shows, a lone
+.B 0
+is a zoom key; after another digit it is part of the number.
+.PP
+These are the keys of the default preset.
+The less preset changes some of them; see
+.B The less preset
+below.
+.SS Moving
+.TP
+.B \(da, j, Enter, Ctrl+N, Ctrl+E
+Scroll one line down.
+.TP
+.B \(ua, k, Ctrl+P, y, Ctrl+Y
+Scroll one line up.
+.TP
+.B Space, PgDn, f, Ctrl+V
+Scroll one page down.
+In a comic, turn the spread.
+.TP
+.B Shift+Space, PgUp, b, Ctrl+B
+Scroll one page up.
+In a comic, turn the spread back.
+.TP
+.B d, Ctrl+D
+Scroll half a screen down.
+.TP
+.B u, Ctrl+U
+Scroll half a screen up.
+.TP
+.B Home, g, <
+Go to the top; with a number
+.IR n ,
+to line
+.IR n .
+.TP
+.B End, G, >
+Go to the bottom; with a number
+.IR n ,
+to line
+.IR n .
+.TP
+.B %
+With a number
+.IR n ,
+go to
+.I n
+percent of the file.
+.TP
+\fB:\fI<n>\fR
+Then
+.BR Enter :
+go to line
+.IR n ,
+as in vim;
+.B :$
+goes to the last line.
+.TP
+.B \(<-, h, Alt+(
+Scroll left: half the window when long lines are cut, a column at a time
+in a table or a web page's tables, a step in a picture wider than the
+window.
+A number before the key is the columns.
+.TP
+.B \(->, l, Alt+)
+Scroll right, as
+.B \(<-
+scrolls left.
+.TP
+\fBm\fI<char>\fR
+Set a mark named by the character; a marked line shows a flag in the
+margin.
+.TP
+\fB\(aq\fI<char>\fR
+Jump to that mark; in a picture, at the zoom it was set at.
+.TP
+.B \(aq\(aq
+Jump back to the place before the last jump.
+.SS Finding
+.TP
+.B /, Ctrl+F
+Search forward for a regular expression.
+A search ignores case unless the pattern has a capital letter, and wraps
+from the end to the top, saying so.
+.TP
+.B n
+The next match.
+.TP
+.B N
+The previous match; to search backward, press
+.B /
+and then
+.BR N .
+.TP
+.B Alt+u
+Clear the search highlight.
+.SS View
+.TP
+.B w
+Toggle line wrapping; in a table, wrapping long cells; in a web page, its
+tables at their widest or fitted to the window.
+.TP
+.B #
+Toggle line numbers.
+.TP
+.B ]
+Go to the next heading of a web page, a markdown file, a man page, a PDF,
+a book or a comic; with a number
+.IR n ,
+the
+.IR n th.
+.TP
+.B [
+Go to the previous heading.
+.TP
+.B c
+Show the headings, to pick one to go to.
+.TP
+.B \-
+Then
+.BR S ,
+.B N
+or
+.BR i :
+toggle cutting long lines, line numbers or ignoring case, as in less.
+.TP
+.B F
+Follow the file as it grows;
+.B Esc
+or
+.B Ctrl+C
+stops.
+.TP
+.B Ctrl+L, Ctrl+R
+Redraw the screen.
+.TP
+.B =, Ctrl+G
+Show what few knows of the file: its size, lines, format and more.
+.TP
+.B ?
+Show the keys.
+.SS Pictures
+.TP
+.B +
+In a picture, in the pages of a PDF, a DjVu file or a comic (all of them
+at once), and in a book while its cover shows: zoom in.
+.TP
+.B \-
+Zoom out.
+.TP
+.B 0
+Zoom back to the size it opened at.
+.TP
+.B o
+In a comic: read its pages right to left, or left to right.
+.SS Files
+.TP
+.B :n
+Go to the next file.
+.TP
+.B :p
+Go to the previous file.
+.TP
+.B v
+Show the other view of a file that has two: an SVG's picture or its
+source, a table or its text, a page's preview or its source, a PDF's
+pages or its text.
+.TP
+.B a
+In a web page: show its article alone, or the full page again.
+.TP
+.B r, R
+Reload the file.
+.TP
+.B e
+Open the file in the editor
+.RB ( $VISUAL ,
+else
+.BR $EDITOR ),
+at the line being read.
+.SS Quitting
+.TP
+.B q, Q, ZZ, :q
+Quit.
+.TP
+.B Ctrl+C
+Cancel a prompt, a search, a wait or following; quit when there is
+nothing to cancel.
+.TP
+.B Esc
+Cancel, or quit when there is nothing to cancel.
+.TP
+.B Ctrl+Z
+Suspend to the shell, together with a program piping into few;
+.B fg
+brings both back.
+.SS The less preset
+.B \-\-preset less
+starts from the keys above and changes these.
+It also searches case-sensitively unless
+.B \-i
+or
+.B \-I
+is given, does not wrap a search past the end of the file, does not fade
+the edges, and keeps one bottom row.
+With
+.B \-X
+it pages on the terminal's main screen, as less does.
+.TP
+.B \(da, j, Enter, Ctrl+N, Ctrl+E, e, J
+Scroll one line down.
+.TP
+.B \(ua, k, Ctrl+P, y, Ctrl+Y, Ctrl+K, K, Y
+Scroll one line up.
+.TP
+.B Space, PgDn, f, Ctrl+V, Ctrl+F, z, Alt+Space
+Scroll one page down.
+.TP
+.B PgUp, b, Ctrl+B, w, Alt+v
+Scroll one page up.
+.TP
+.B Home, g, <, Alt+<
+Go to the top; with a number, to that line.
+.TP
+.B End, G, >, Alt+>
+Go to the bottom; with a number, to that line.
+.TP
+.B %, p
+With a number
+.IR n ,
+go to
+.I n
+percent of the file.
+.TP
+.B \(<-, Alt+(
+Scroll left.
+.TP
+.B \(->, Alt+)
+Scroll right.
+.TP
+.B /
+Search forward.
+.TP
+.B ?
+Search backward.
+.TP
+.B Toggle line wrapping
+No key; type
+.B \-S
+at the
+.B \-
+prompt.
+.TP
+.B Toggle line numbers
+No key; type
+.B \-N
+at the
+.B \-
+prompt.
+.TP
+.B Ctrl+L, Ctrl+R, r
+Redraw the screen.
+.TP
+.B =, Ctrl+G, :f
+Show what few knows of the file.
+.TP
+.B h, H
+Show the keys.
+.TP
+.B s
+Show the other view of a file that has two.
+.TP
+.B R
+Reload the file.
+.TP
+.B v
+Open the file in the editor.
+.TP
+.B q, Q, ZZ, :q, :Q
+Quit.
+.TP
+.B Ctrl+C
+Cancel; quit only with
+.BR \-K .
+.SH ENVIRONMENT
+.TP
+.B FEW
+Options for few alone, read after the config file and before the command
+line, such as
+.BR FEW=\-N .
+.TP
+.B LESS
+Options shared with less, read before the config file, such as git's
+.BR LESS=FRX .
+Options few doesn't know are ignored.
+.TP
+.B LESSOPEN
+An input preprocessor, as in less, run for files and folders few doesn't
+show itself; a
+.B %s
+in it is the file's name.
+Without a bar, the command prints the name of a file few shows in the
+file's place;
+.B |
+before the command shows what it prints, read through a pipe;
+.B ||
+does too, and shows an empty file when the command prints nothing and
+succeeds; a
+.B \-
+after the bars gives it standard input too.
+.TP
+.B LESSCLOSE
+Run when few is done with what
+.B LESSOPEN
+made.
+.TP
+.B LESSSECURE
+Set and not empty, it turns
+.B LESSOPEN
+off.
+.TP
+.B LESS_TERMCAP_md\fR, \fBLESS_TERMCAP_us
+How bold and underlined words in man pages look, as in less.
+.TP
+.B VISUAL\fR, \fBEDITOR
+The editor
+.B e
+opens, the first one set; else the first of editor, nano and vi found.
+.TP
+.B NO_COLOR
+Set and not empty, it keeps few's own messages and help plain.
+.TP
+.B XDG_CONFIG_HOME
+Where the config file is, when it holds an absolute path.
+.TP
+.B HOME
+Where the config file is otherwise, and what
+.B \(ti/
+starts in a file name few links.
+.TP
+.B TMUX\fR, \fBZELLIJ
+Inside tmux, pictures show only with kitty's protocol and tmux's
+.B allow\-passthrough
+on; inside zellij, as zellij draws them.
+.SH FILES
+.TP
+.I \(ti/.config/few/few.toml
+The config file
+.RI ( $XDG_CONFIG_HOME/few/few.toml
+when that variable holds an absolute path).
+Each setting mirrors an option:
+.B status\-line = false
+is
+.BR \-\-no\-status\-line .
+A mistake in it never stops few: it says which line and key, and skips
+that setting.
+.B few \-\-generate\-config\-file
+writes one with every setting, commented.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+No input was given or none could be opened, one stopped while it was
+copied or printed, or the config file couldn't be written.
+.TP
+.B 2
+A wrong option, or an unknown language, theme or format.
+.TP
+.B 130
+Interrupted while
+.B \-F
+waited for what it would print.
+.SH EXAMPLES
+Use few as the pager of every program that pages, set in the shell's
+startup file
+.RI ( \(ti/.bashrc ,
+.IR \(ti/.zshrc ,
+.IR \(ti/.profile ):
+.PP
+.RS
+.nf
+export PAGER=few
+.fi
+.RE
+.PP
+In fish, once:
+.PP
+.RS
+.nf
+set \-Ux PAGER few
+.fi
+.RE
+.PP
+Or try it for one command first, the variable in front of it:
+.PP
+.RS
+.nf
+PAGER=few git log
+MANPAGER=few man ls
+.fi
+.RE
+.PP
+Some programs read a variable or setting of their own before
+.BR PAGER :
+.PP
+.RS
+.nf
+git config \-\-global core.pager few
+export GIT_PAGER=few
+export PSQL_PAGER=few
+export SYSTEMD_PAGER=few
+export MANPAGER=few
+.fi
+.RE
+.PP
+git starts its pager with
+.BR LESS=FRX ,
+so short output is printed and few exits; to page it too:
+.PP
+.RS
+.nf
+git config \-\-global core.pager \(aqfew \-+F\(aq
+.fi
+.RE
+.PP
+A table, its header pinned above the rows:
+.PP
+.RS
+.nf
+few sales.csv
+.fi
+.RE
+.PP
+A log as it is written, from its end:
+.PP
+.RS
+.nf
+few +F app.log
+.fi
+.RE
+.PP
+What a program prints, in its colours, as it prints it:
+.PP
+.RS
+.nf
+git log \-p \-\-color | few
+.fi
+.RE
+.PP
+Print a short file in a script, or page it when it is long:
+.PP
+.RS
+.nf
+few \-F notes.txt
+.fi
+.RE
+.PP
+Write the config file, to change the settings in it:
+.PP
+.RS
+.nf
+few \-\-generate\-config\-file
+.fi
+.RE
+.SH SEE ALSO
+.BR less (1),
+.BR more (1),
+.BR man (1)

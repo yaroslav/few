@@ -1,0 +1,5 @@
+---
+source: crates/few-graphics/tests/sixel.rs
+expression: sixel_image(&img).escape_ascii().to_string()
+---
+\x1bP0;1;0q\"1;1;4;6#0;2;100;0;0#1;2;0;0;100#0!4F$#1w??w\x1b\\

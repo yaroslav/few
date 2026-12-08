@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package version="3.0" unique-identifier="BookID" xmlns="http://www.idpf.org/2007/opf">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>A Night Shift</dc:title>
+<dc:identifier id="BookID">urn:uuid:55555555-5555-4555-8555-555555555555</dc:identifier>
+<dc:creator>C. Writer</dc:creator>
+<dc:language>en</dc:language>
+<meta property="rendition:layout">pre-paginated</meta>
+<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+<meta name="cover" content="img1"/>
+</metadata>
+<manifest>
+<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+<item id="p1" href="Text/p1.xhtml" media-type="application/xhtml+xml"/>
+<item id="p2" href="Text/p2.xhtml" media-type="application/xhtml+xml"/>
+<item id="p3" href="Text/p3.xhtml" media-type="application/xhtml+xml"/>
+<item id="img1" href="Images/page1.png" media-type="image/png" properties="cover-image"/>
+<item id="img2" href="Images/page2.png" media-type="image/png"/>
+</manifest>
+<spine><itemref idref="p1"/><itemref idref="p2"/><itemref idref="p3"/></spine>
+</package>

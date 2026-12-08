@@ -1,0 +1,23 @@
+[package]
+name = "few-unpack"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+few-doc = { path = "../few-doc" }
+bzip2.workspace = true
+flate2.workspace = true
+lz4_flex.workspace = true
+lzma-rust2.workspace = true
+ruzstd.workspace = true
+
+# The encoders, for the tests' streams of any text.
+[dev-dependencies]
+lz4_flex = { workspace = true, features = ["safe-encode"] }
+lzma-rust2 = { workspace = true, features = ["encoder"] }
+proptest.workspace = true

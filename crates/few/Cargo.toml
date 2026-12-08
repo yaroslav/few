@@ -1,0 +1,80 @@
+[package]
+name = "few"
+version = "0.1.0"
+description = "An omnivorous terminal reader and pager. Not less: fewer."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[[bin]]
+name = "few"
+path = "src/main.rs"
+bench = false
+
+[dependencies]
+few-term = { path = "../few-term" }
+few-opts = { path = "../few-opts" }
+few-doc = { path = "../few-doc" }
+few-format = { path = "../few-format" }
+few-fmt-book = { path = "../formats/few-fmt-book" }
+few-fmt-csv = { path = "../formats/few-fmt-csv" }
+few-fmt-html = { path = "../formats/few-fmt-html" }
+few-fmt-text = { path = "../formats/few-fmt-text" }
+few-fmt-image = { path = "../formats/few-fmt-image" }
+few-fmt-man = { path = "../formats/few-fmt-man" }
+few-fmt-md = { path = "../formats/few-fmt-md" }
+few-fmt-djvu = { path = "../formats/few-fmt-djvu" }
+few-fmt-pdf = { path = "../formats/few-fmt-pdf" }
+few-fmt-syntax = { path = "../formats/few-fmt-syntax" }
+few-graphics = { path = "../few-graphics" }
+few-stream = { path = "../few-stream" }
+few-unpack = { path = "../few-unpack" }
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+lru.workspace = true
+ratatui-core.workspace = true
+tachyonfx.workspace = true
+ratatui-widgets.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+# musl's own allocator is several times slower than glibc's on few's
+# allocation-heavy paths (layout, search, highlighting); the static musl
+# builds take mimalloc instead. Every other build keeps its system allocator.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1.52"
+
+[features]
+# HEIC pictures (iPhone photos) on every system but macOS, whose own decoder
+# shows them in every build: `cargo build --release --features heic` decodes
+# them with heic-rs. Off by default: the decoder is young, and HEVC is covered
+# by patents.
+heic = ["few-fmt-image/heic"]
+
+[dev-dependencies]
+base64.workspace = true
+# PDFs built for the tests of a PDF's text view.
+few-fmt-pdf = { path = "../formats/few-fmt-pdf", features = [
+  "test-support",
+] }
+criterion.workspace = true
+# Text in other encodings made at test time, by its encoder.
+encoding_rs.workspace = true
+# Compressed inputs made at test time from the fixtures, by each format's
+# encoder.
+bzip2.workspace = true
+flate2.workspace = true
+lz4_flex = { workspace = true, features = ["safe-encode"] }
+lzma-rust2 = { workspace = true, features = ["encoder"] }
+ruzstd.workspace = true
+png.workspace = true
+portable-pty.workspace = true
+proptest.workspace = true
+vt100.workspace = true
+
+[[bench]]
+name = "frame"
+harness = false

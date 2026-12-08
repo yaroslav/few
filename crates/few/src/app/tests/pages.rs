@@ -1,0 +1,383 @@
+//! A document of pages: every page on screen drawn, one at a time, nearest
+//! the screen first; each in the column its margins leave, a blank row above
+//! and below it; kitty's ids a page each, and the pages left behind deleted;
+//! a page that fails says why in its place; without graphics each says so.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use few_doc::page_fit;
+use few_graphics::{KittyCells, KittyImage, Protocol};
+use proptest::prelude::*;
+use ratatui_core::style::Color;
+
+use super::anim::{fake_clock, now, tick};
+use super::images::shown_with;
+use super::*;
+use crate::test_image::{TestImage, pages_view};
+
+/// `n` pages of 400×100 px: at the fit in 40 columns of 10×20 px cells,
+/// each fills the 36 columns its margins leave, 360×90 px, 5 rows; with a
+/// margin row above and below, 7 rows a page.
+fn pages(n: usize) -> Vec<Arc<TestImage>> {
+    (0..n).map(|_| TestImage::new((400, 100))).collect()
+}
+
+/// `doc.pdf` of `pages` at 40×24 (23 text rows), no scrollbar, drawn as
+/// `protocol` draws.
+fn showing(pages: &[Arc<TestImage>], protocol: Option<Protocol>) -> App {
+    let opts = Options {
+        scrollbar: false,
+        ..opts_for(Preset::Default)
+    };
+    let a = App::new(vec![pages_view("doc.pdf", pages)], opts, (40, 24));
+    shown_with(protocol, a)
+}
+
+/// Runs the decode the last frame asked for, as a worker does, and says
+/// which page (from 1) it drew; `None` when none was asked for.
+pub(super) fn decode_page(
+    a: &mut App,
+    pages: &[Arc<TestImage>],
+) -> Option<usize> {
+    let job = a.take_decode()?;
+    let before: Vec<usize> = pages.iter().map(|p| p.renders()).collect();
+    feed(a, [job.run()]);
+    let drawn = pages.iter().zip(before).position(|(p, n)| p.renders() > n);
+    Some(drawn.expect("a page was drawn") + 1)
+}
+
+/// Draws frames and decodes what each asks for until none asks: the pages
+/// drawn, in order.
+pub(super) fn draw_all(a: &mut App, pages: &[Arc<TestImage>]) -> Vec<usize> {
+    let mut drawn = Vec::new();
+    loop {
+        frame(a);
+        match decode_page(a, pages) {
+            Some(page) => drawn.push(page),
+            None => return drawn,
+        }
+    }
+}
+
+/// The kitty image a placeholder cell names, by its colour.
+pub(super) fn id_of(f: &Frame, x: u16, y: u16) -> Option<u32> {
+    let cell = f.buf.cell((x, y)).unwrap();
+    if !cell.symbol().starts_with('\u{10EEEE}') {
+        return None;
+    }
+    match cell.fg {
+        Color::Rgb(r, g, b) => {
+            Some(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))
+        }
+        Color::Indexed(id) => Some(u32::from(id)),
+        other => panic!("a placeholder coloured {other:?}"),
+    }
+}
+
+/// The kitty images placeholder cells of `f` name.
+pub(super) fn ids_drawn(f: &Frame) -> BTreeSet<u32> {
+    let mut ids = BTreeSet::new();
+    for y in 0..f.height() {
+        for x in 0..f.width() {
+            ids.extend(id_of(f, x, y));
+        }
+    }
+    ids
+}
+
+/// The value of key `name` in a kitty command's keys.
+fn key<'a>(command: &'a str, name: &str) -> Option<&'a str> {
+    let keys = command.split([';', '\x1b']).next().unwrap();
+    keys.split(',')
+        .find_map(|k| k.strip_prefix(name)?.strip_prefix('='))
+}
+
+#[test]
+fn every_page_on_screen_is_drawn_nearest_first_one_at_a_time() {
+    let pages = pages(8);
+    let mut a = showing(&pages, Some(Protocol::Kitty));
+
+    // One at a time: while a page is drawn, no other is asked for.
+    frame(&mut a);
+    let first = a.take_decode().expect("a page asked for");
+    frame(&mut a);
+    assert!(a.take_decode().is_none(), "another while one is drawn");
+    feed(&mut a, [first.run()]);
+    // Pages 1 to 4 show (4 its first row): those, top to bottom, then the
+    // one after them, going down.
+    assert_eq!(draw_all(&mut a, &pages), [2, 3, 4, 5]);
+    assert_eq!(pages[0].renders(), 1);
+
+    // At the end, pages 5 (its last row) to 8 show, and nothing follows:
+    // those not drawn yet, then the one before them.
+    press(&mut a, "G");
+    assert_eq!(draw_all(&mut a, &pages), [6, 7, 8]);
+    assert!(pages.iter().all(|p| p.renders() == 1), "none drawn twice");
+
+    // Zoom keys, each drawing taking 300 ms: the screen's pages at the zoom
+    // asked, and nothing ahead of them until a drawing's time has gone by
+    // with no other zoom key, so a second key in that time waits for no page
+    // ahead.
+    let pages = self::pages(8);
+    let mut a = showing(&pages, Some(Protocol::Kitty));
+    fake_clock(&mut a);
+    let drawn_in_turn = |a: &mut App| {
+        let mut drawn = Vec::new();
+        loop {
+            frame(a);
+            let Some(job) = a.take_decode() else {
+                return drawn;
+            };
+            let before: Vec<usize> =
+                pages.iter().map(|p| p.renders()).collect();
+            let result = job.run();
+            tick(a, now() + Duration::from_millis(300));
+            feed(a, [result]);
+            let page =
+                pages.iter().zip(before).position(|(p, n)| p.renders() > n);
+            drawn.push(page.expect("a page was drawn") + 1);
+        }
+    };
+    assert_eq!(drawn_in_turn(&mut a), [1, 2, 3, 4, 5]);
+    // At 100% the pages take 7 rows, as at the fit; at 110%, 8, and pages 1
+    // to 3 show.
+    press(&mut a, "+");
+    assert_eq!(drawn_in_turn(&mut a), [1, 2, 3, 4]);
+    press(&mut a, "+");
+    assert_eq!(drawn_in_turn(&mut a), [1, 2, 3]);
+    tick(&mut a, now() + Duration::from_millis(300));
+    assert_eq!(drawn_in_turn(&mut a), [4]);
+}
+
+/// What a test does to the page view.
+#[derive(Clone, Debug)]
+enum Step {
+    /// Rows down (or up when negative).
+    Scroll(i16),
+    /// The window, columns and rows.
+    Resize(u16, u16),
+    /// The decode asked for runs.
+    Decode,
+    /// A frame.
+    Frame,
+    /// A zoom key: `+`, `-` or `0`.
+    Zoom(&'static str),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        (-30i16..30).prop_map(Step::Scroll),
+        ((20u16..60), (6u16..30)).prop_map(|(w, h)| Step::Resize(w, h)),
+        Just(Step::Decode),
+        Just(Step::Frame),
+        prop_oneof![Just("+"), Just("-"), Just("0"), Just("3+")]
+            .prop_map(Step::Zoom),
+    ]
+}
+
+/// A kitty command: what it does (its first keys), the image, and the cells
+/// it places it over, when it does.
+type Holding = (&'static str, u32, Option<(u16, u32)>);
+
+/// The kitty commands in `f`'s graphics that change what the terminal holds
+/// or how it places it: an image sent placed over its cells (`a=T`), deleted
+/// (`a=d,d=I`), its placements deleted (`a=d,d=i`), placed over cells anew
+/// (`a=p`).
+fn holding(f: &Frame) -> Vec<Holding> {
+    let mut out = Vec::new();
+    for g in &f.graphics {
+        let text = String::from_utf8_lossy(&g.bytes);
+        for command in text.split("\x1b_G").skip(1) {
+            let what = ["a=T", "a=d,d=I", "a=d,d=i", "a=p"]
+                .into_iter()
+                .find(|what| command.starts_with(what));
+            let Some(what) = what else {
+                continue;
+            };
+            let number =
+                |name| -> Option<u32> { key(command, name)?.parse().ok() };
+            let over = number("c")
+                .map(|c| (u16::try_from(c).unwrap(), number("r").unwrap()));
+            out.push((what, number("i").unwrap(), over));
+        }
+    }
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn the_terminal_holds_exactly_the_pages_kept(
+        steps in proptest::collection::vec(step(), 1..40),
+    ) {
+        let pages = pages(12);
+        let mut a = showing(&pages, Some(Protocol::Kitty));
+        // The images the terminal holds, as the frames' commands leave it,
+        // each with the cells it is placed over (none between its placements'
+        // deletion and the next).
+        let mut held: BTreeMap<u32, Option<(u16, u32)>> = BTreeMap::new();
+        for step in steps.into_iter().chain([Step::Frame]) {
+            match step {
+                Step::Scroll(rows) => {
+                    let key = if rows < 0 { "k" } else { "j" };
+                    press(
+                        &mut a,
+                        &key.repeat(usize::from(rows.unsigned_abs())),
+                    );
+                }
+                Step::Resize(w, h) => {
+                    feed(&mut a, [AppEvent::Resize(w, h)]);
+                }
+                Step::Decode => {
+                    let _ = decode_page(&mut a, &pages);
+                }
+                Step::Zoom(keys) => {
+                    press(&mut a, keys);
+                }
+                Step::Frame => {
+                    let f = frame(&mut a);
+                    for (what, id, over) in holding(&f) {
+                        match what {
+                            "a=T" => {
+                                let again = held.insert(id, over).is_some();
+                                prop_assert!(
+                                    !again,
+                                    "image {id} sent again while held"
+                                );
+                            }
+                            "a=d,d=I" => {
+                                prop_assert!(
+                                    held.remove(&id).is_some(),
+                                    "image {id} deleted, not held"
+                                );
+                            }
+                            _ => {
+                                let placement = held.get_mut(&id);
+                                prop_assert!(
+                                    placement.is_some(),
+                                    "image {id} placed, not held"
+                                );
+                                *placement.unwrap() = over;
+                            }
+                        }
+                    }
+                    // Every page drawn on screen is one the terminal holds,
+                    // and it holds the drawings kept, sent, and no other.
+                    let drawn = ids_drawn(&f);
+                    let ids: BTreeSet<u32> = held.keys().copied().collect();
+                    prop_assert!(
+                        drawn.is_subset(&ids),
+                        "{drawn:?} not all in {ids:?}"
+                    );
+                    let kept: BTreeSet<u32> =
+                        a.page_ids_sent().into_iter().flatten().collect();
+                    prop_assert_eq!(&kept, &ids);
+                    // Each page drawn is placed over the cells it is laid out
+                    // in (one image of a page at most 297 cells either way),
+                    // and each of its cells names a cell of that placement.
+                    let o = a.layout_opts();
+                    let fit = page_fit(
+                        (400, 100),
+                        o.cell_px,
+                        o.width,
+                        o.image_scale,
+                        o.image_zoom,
+                        o.page_margins,
+                    );
+                    for id in drawn {
+                        let over = held[&id];
+                        if KittyImage::ids_for(fit.cols, fit.rows) == 1 {
+                            prop_assert_eq!(
+                                over,
+                                Some((fit.cols, fit.rows)),
+                                "image {}",
+                                id
+                            );
+                        }
+                        let (cols, rows) = over.expect("placed");
+                        let grid = KittyCells::new(
+                            id,
+                            cols,
+                            u16::try_from(rows).unwrap(),
+                        );
+                        for y in 0..f.height() {
+                            for x in 0..f.width() {
+                                if id_of(&f, x, y) == Some(id) {
+                                    let symbol =
+                                        f.buf.cell((x, y)).unwrap().symbol();
+                                    let known = (0..u16::try_from(rows)
+                                        .unwrap())
+                                        .any(|r| {
+                                            (0..cols).any(|c| {
+                                                grid.symbol(r, c) == symbol
+                                            })
+                                        });
+                                    prop_assert!(
+                                        known,
+                                        "({}, {}) no cell of {}",
+                                        x,
+                                        y,
+                                        id
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_that_fails_says_why_in_its_place_and_the_rest_still_draw() {
+    let pages = pages(3);
+    pages[1].fail(Some("the file is damaged"));
+    let mut a = showing(&pages, Some(Protocol::Kitty));
+    assert_eq!(draw_all(&mut a, &pages), [1, 2, 3]);
+    let f = frame(&mut a);
+
+    // Page 2's box (rows 8 to 12) says why in its middle row.
+    assert_eq!(row_text(&f, 10).trim(), "[page 2 — the file is damaged]");
+    for y in [8, 9, 11, 12] {
+        assert!(row_text(&f, y).trim().is_empty(), "row {y}");
+    }
+    let ids = ids_drawn(&f);
+    assert_eq!(ids.len(), 2, "pages 1 and 3: {ids:?}");
+    assert!(id_of(&f, 2, 15).is_some_and(|id| id != 1), "page 3 drawn");
+    assert!(
+        !status(&mut a).contains("damaged"),
+        "said in its place only"
+    );
+}
+
+#[test]
+fn iterm2_and_sixel_hold_pages_ahead_only_within_their_bytes() {
+    // 360×90 px drawn: 129 600 bytes for iTerm2, its pixels kept; 32 400 for
+    // sixel, a byte a pixel. Pages 1 to 4 show; page 5 is drawn ahead only
+    // while it fits the budget.
+    for (protocol, page_bytes) in
+        [(Protocol::Iterm2, 129_600), (Protocol::Sixel, 32_400)]
+    {
+        let stack = pages(8);
+        let mut a = showing(&stack, Some(protocol));
+        a.set_held_page_bytes(4 * page_bytes);
+        assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4], "{protocol:?}");
+        let held = a.page_drawings().len() as u64;
+        assert_eq!(held, 4, "{protocol:?}");
+
+        // At the end: pages 5 to 8 show, and page 4, behind, isn't held.
+        press(&mut a, "G");
+        assert_eq!(draw_all(&mut a, &stack), [5, 6, 7, 8], "{protocol:?}");
+        let held: Vec<u64> = a.page_drawings().iter().map(|d| d.0).collect();
+        assert_eq!(held, [5, 6, 7, 8], "{protocol:?}");
+
+        // Room for one more: the page next the reader's way is drawn ahead.
+        let stack = pages(8);
+        let mut a = showing(&stack, Some(protocol));
+        a.set_held_page_bytes(5 * page_bytes);
+        assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4, 5], "{protocol:?}");
+    }
+}

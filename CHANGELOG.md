@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to few are written here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and few follows
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+The first public release.
+
+### Added
+
+- A pager for the terminal that works as a drop-in for less: it reads
+  `$LESS`, takes the flags and start commands of less, and has a preset with
+  its keys. `?` shows the keys, `q` or `Esc` quits, the mouse wheel scrolls.
+- Text and logs of any size, opened at once with the lines counted in the
+  background; text in other encodings; output piped in, shown as it arrives.
+- Source code highlighted in 191 languages, with a choice of themes; the
+  colours of git and other programs; man pages coloured, their bold and
+  underlined words kept.
+- CSV and TSV files as tables, the header pinned and the columns lined up.
+- Pictures in more than twenty formats in Ghostty, kitty, iTerm2, WezTerm
+  and sixel terminals, zoomed and scrolled sideways; animated GIF, WebP and
+  PNG pictures play.
+- PDFs and DjVu files as their pages or as their text; EPUB, FB2, MOBI and
+  AZW3 books; comics (CBZ, CB7, CBT).
+- Web pages and markdown laid out, with their source a key away, and a
+  page's article on its own.
+- Files compressed with gzip, bzip2, xz, lzma, zstd or lz4 open as what they
+  hold; a `LESSOPEN` preprocessor shows what few doesn't.
+- Search, marks, headings to jump between and a box of contents; following a
+  file as it grows, reloading one that changed, and opening the editor at
+  the line on screen.
+- Web addresses and the names of files that exist become links to click.
+- `-F` prints what fits on one screen; without a terminal, few copies its
+  input as cat does.
+- A configuration file, `few.toml`, and a manual, `few(1)`.
+- Archives for macOS and Linux, and .deb, .rpm and .apk packages that
+  install on any distribution.

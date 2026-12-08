@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9062ea452ab2b8a98e5678c0c48a3c411adde8ae32e15ff640b9829ca902ac94 # shrinks to cells = ["\n", "\t"], widths = [], wrap = Anywhere, column_cap = 0, row_cap = 2
+cc 64b56d6749ef69528cf61d622d142ad39b65499186e2f82e1892853f5ee84bf4 # shrinks to cells = [], widths = [4], right = [true], wrap = Anywhere, row_cap = 0, first = 0, width = 1, stale = No, rules = false
+cc 6a7caf255e623f93edc7d98d38a13b575daadcc66469bad4343182c8542e7bb0 # shrinks to table = [[Spec { text: "a", span: 1, down: 1, align: None }, Spec { text: "", span: 1, down: 1, align: None }]], header = 0, width = 1, first = 0, into = 0, widest = false, wide = 2
+cc 94b70602b2d564a9513c7df5c9f062516699ab967b894a7ef8ae81647473a3e4 # shrinks to table = [[Spec { text: "0000", span: 1, down: 1, align: None }]], header = 0, width = 1, first = 0, into = 1, widest = false, wide = 2000
+cc 39f06da6dd695d2d8929e9b6f4d764405606f7bff239034ff1fb6de4ad46c59b # shrinks to table = [[Spec { text: "日", span: 1, down: 2, align: None }], [Spec { text: "日", span: 1, down: 1, align: None }, Spec { text: "aa日 a日a日", span: 3, down: 1, align: None }]], header = 0, width = 1, first = 0, into = 19, widest = false

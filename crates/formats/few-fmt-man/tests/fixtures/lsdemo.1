@@ -1,0 +1,100 @@
+.Dd October 6, 2026
+.Dt LSDEMO 1
+.Os
+.Sh NAME
+.Nm lsdemo
+.Nd list the entries of a directory, an example page
+.Sh SYNOPSIS
+.Nm
+.Op Fl aFlr
+.Op Fl c Ar columns
+.Op Fl s Ar sort_key
+.Op Fl w Ar width
+.Op Ar directory ...
+.Sh DESCRIPTION
+The
+.Nm
+utility lists the entries of each
+.Ar directory
+named, or of the current directory when none is named.
+Entries are sorted by name unless
+.Fl s
+asks for another key, and laid out in columns as wide as the
+terminal.
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl a
+Include the entries whose names begin with a dot.
+.It Fl c Ar columns
+Lay the entries out in at most
+.Ar columns
+columns.
+A value of 1 puts each entry on a line of its own.
+.It Fl F
+Mark each entry with a character that tells its kind:
+.Bl -bullet
+.It
+a slash after a directory;
+.It
+an asterisk after a file that can be run;
+.It
+an at sign after a symbolic link;
+.It
+a vertical bar after a named pipe.
+.El
+.It Fl l
+List one entry per line, with its kind, its size in bytes and the time
+it was last changed.
+Sizes are written as the
+.Fl h
+option of other tools writes them only when
+.Ev LSDEMO_UNITS
+is set.
+.It Fl r
+Reverse the order of the sort.
+.It Fl s Ar sort_key
+Sort the entries by
+.Ar sort_key ,
+one of
+.Cm by_name ,
+.Cm by_size
+or
+.Cm by_time .
+Entries that compare equal keep the order of their names.
+.It Fl w Ar width
+Lay the entries out for a terminal
+.Ar width
+columns wide, instead of asking the terminal.
+.El
+.Pp
+Text written in
+.Sy \f(BIbold italics\fP
+is both bold and underlined in a terminal that shows overstrikes.
+.Sh ENVIRONMENT
+.Bl -tag -width LSDEMO_UNITS
+.It Ev COLUMNS
+The width of the terminal, used when
+.Fl w
+is not given and the terminal cannot be asked.
+.It Ev LSDEMO_UNITS
+When set, sizes are written with a unit suffix: K, M or G.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+List the entries of the current directory, the most recently changed
+first:
+.Pp
+.Dl $ lsdemo -l -s by_time
+.Pp
+List a directory in a single column:
+.Pp
+.Dl $ lsdemo -c 1 /tmp
+.Sh SEE ALSO
+.Xr ls 1 ,
+.Xr stat 1
+.Sh HISTORY
+The
+.Nm
+utility is an example, written to show how a manual page looks.

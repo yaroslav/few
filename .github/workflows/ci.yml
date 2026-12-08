@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # DjVuLibre, run as programs only: the DjVu tests compare few's pages
+      # and words with its drawing and reading of them. mandoc checks the
+      # man page (macOS has it already).
+      - name: Install DjVuLibre and mandoc (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y djvulibre-bin mandoc
+      - name: Install DjVuLibre (macOS)
+        if: runner.os == 'macOS'
+        run: brew install djvulibre
+      - name: Test
+        run: cargo nextest run --workspace --profile ci
+      - name: Doctests
+        run: cargo test --doc --workspace
+      - name: Docs
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # Native, because the Oniguruma regex engine is C and its build needs the
+  # MSVC compiler.
+  windows-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Type-check for Windows
+        run: cargo check --workspace

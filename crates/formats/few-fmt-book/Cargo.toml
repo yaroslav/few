@@ -1,0 +1,62 @@
+[package]
+name = "few-fmt-book"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+# A comic's pages in the order readers show them.
+alphanumeric-sort.workspace = true
+# An FB2's pictures, held in the book as base64.
+base64.workspace = true
+# An FB2's text in whatever encoding its declaration names (windows-1251,
+# KOI8-R, UTF-16); a MOBI's in windows-1252.
+encoding_rs.workspace = true
+# A stored zip entry's CRC-32, checked as it is lent.
+flate2.workspace = true
+few-doc = { path = "../../few-doc" }
+few-fmt-html = { path = "../few-fmt-html" }
+few-fmt-image = { path = "../few-fmt-image" }
+few-fmt-text = { path = "../few-fmt-text" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+# A CB7's encoded header, decoded by few itself to check what it declares
+# before the 7z crate reads it.
+lzma-rust2.workspace = true
+memchr.workspace = true
+ratatui-core.workspace = true
+regex.workspace = true
+# CB7 comics.
+sevenz-rust2.workspace = true
+# CBT comics.
+tar.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+# The encoder, for the tests' 7z blocks packed with BZip2.
+bzip2.workspace = true
+criterion.workspace = true
+# The encoder, for the tests' 7z headers packed with LZMA.
+lzma-rust2 = { workspace = true, features = ["encoder"] }
+proptest.workspace = true
+
+# The thread's CPU time, the work the tests of hostile archives measure: a
+# busy machine stretches the time on the clock, never the work done.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
+
+[[bench]]
+name = "book"
+harness = false
+
+[[bench]]
+name = "fb2"
+harness = false
+
+[[bench]]
+name = "comic"
+harness = false

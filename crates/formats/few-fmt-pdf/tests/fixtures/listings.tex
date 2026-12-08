@@ -1,0 +1,34 @@
+\documentclass{article}
+\usepackage[OT1]{fontenc}
+\renewcommand{\rmdefault}{cmr}
+\renewcommand{\ttdefault}{cmtt}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily,columns=fullflexible,keepspaces,numbers=left,numberstyle=\scriptsize}
+\pagestyle{empty}
+\begin{document}
+The reader below is set with line numbers, as many papers set code.
+\begin{lstlisting}
+#include <stdio.h>
+
+/* Read lines and count them. */
+int main(void) {
+    int lines = 0;
+    for (int c; (c = getchar()) != EOF; )
+        if (c == 10)
+            lines++;
+    printf("%d\n", lines);
+    return 0;
+}
+\end{lstlisting}
+And the text goes on after it, to the same reader set smaller in fixed columns, as
+listings sets code unless told otherwise, every other line numbered.
+\begin{lstlisting}[columns=fixed,basicstyle=\ttfamily\small,numberstyle=\tiny,stepnumber=2]
+#include <stdio.h>
+int main(void) {
+    int c, lines = 0;
+    while ((c = getchar()) != EOF)
+        lines += c == 10;
+    printf("%d\n", lines);
+}
+\end{lstlisting}
+\end{document}

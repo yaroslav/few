@@ -1,0 +1,42 @@
+[package]
+name = "few-fmt-djvu"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+djvu-rs.workspace = true
+djvu-zp.workspace = true
+encoding_rs.workspace = true
+few-doc = { path = "../../few-doc" }
+few-fmt-image = { path = "../few-fmt-image" }
+few-format = { path = "../../few-format" }
+few-stream = { path = "../../few-stream" }
+ratatui-core.workspace = true
+
+[features]
+# Handles the crate's own tests use: how often a file is parsed, what a
+# drawing is planned to hold.
+test-support = []
+
+[dev-dependencies]
+criterion.workspace = true
+# A JPEG background made for the memory test.
+image.workspace = true
+few-fmt-djvu = { path = ".", features = ["test-support"] }
+proptest.workspace = true
+tempfile.workspace = true
+
+# The thread's and the process's CPU time, the work the tests of hostile files
+# measure: a busy machine stretches the time on the clock, never the work
+# done.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
+
+[[bench]]
+name = "djvu"
+harness = false

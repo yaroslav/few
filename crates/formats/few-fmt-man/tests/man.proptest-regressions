@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3e3cb2f7dde1cb19ec9b09e04191f86fb24fdca10882ad56b510c85ad8f52275 # shrinks to word = [(' ', 1)]
+cc f6b8e522eeb69df7f885c852efda0ce4dbb9f3b92291a764916b38e920e2b2fe # shrinks to lines = [[78, 8, 78, 65, 8, 65, 77, 8, 77, 69, 8, 69], [95]], theme = "Solarized (dark)"

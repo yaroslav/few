@@ -1,0 +1,318 @@
+# few.toml - settings for few
+#
+# Location:
+#   $XDG_CONFIG_HOME/few/few.toml
+#   (~/.config/few/few.toml when XDG_CONFIG_HOME is unset; the same
+#   path on macOS, Linux and Windows)
+#
+# Run "few --generate-config-file" to get this file; "few --config-file"
+# shows where it goes.
+#
+# Every setting below is commented out and shows its default value. To
+# change one, delete the leading "# " and edit the value. A missing file,
+# or one with everything commented out, means "use the defaults".
+#
+# Where settings come from (later wins):
+#   1. built-in defaults
+#   2. $LESS          flags shared with less, e.g. git's LESS=FRX
+#   3. this file      only the keys you set here
+#   4. $FEW           flags just for few, e.g. FEW="--scrollbar"
+#   5. the command line
+#
+# A mistake in this file never stops few from starting: it reports
+# "few.toml:LINE: KEY: REASON", skips that key and uses the rest. A
+# TOML syntax error skips the whole file.
+
+
+# -- Keys --------------------------------------------------------------------
+
+# Which keys few uses.
+#   "default"  beginner-friendly: q or Esc quits, ? opens help,
+#              / or Ctrl+F finds, n / N go to the next / previous
+#              match, w toggles wrapping, # toggles line numbers,
+#              h / l scroll left / right,
+#              Shift+Space pages up
+#   "less"     the keys of less: ? searches backward, Ctrl+F pages
+#              down, w goes back one window
+# Esc quits in both (it closes an open prompt or help screen first).
+# Same as: --preset NAME
+# preset = "default"
+
+
+# -- Display -----------------------------------------------------------------
+
+# Line numbers in a column on the left, like vim's :set number:
+#   1 first line
+#   2 a long line that wraps
+#     onto a second row
+# Toggle while reading: l (default preset), or type -N (both presets);
+# the column slides in and out.
+# Same as: -N, --LINE-NUMBERS, --number
+# line-numbers = false
+
+# Wrap long lines onto the next row. When off, long lines are cut at
+# the edge of the window and Left / Right scroll sideways.
+# Toggle while reading: w (default preset), or type -S (both presets).
+# Same as: -S, --chop-long-lines (wrap = false)
+# wrap = true
+
+# When wrapping, break lines at spaces instead of inside a word.
+# Same as: --wordwrap
+# wordwrap = false
+
+# Tab stops every N columns (1 to 255).
+# Same as: -x N, --tabs N
+# tab-width = 8
+
+# When lines are cut, a search match off-screen sideways scrolls into
+# view. This is where it lands, counted from the left edge of the text:
+# a whole number is columns (10), a fraction is part of the width (0.33
+# is a third, 0.5 half). A match that fits the first screen goes back to
+# the left edge.
+# Same as: --match-shift=N (columns), --match-shift=.D (a fraction)
+# match-shift = 0.33
+
+# A scrollbar in the rightmost column, shown only when the file is
+# longer than one screen. Off by default: the status line already shows
+# the position as a growing rule and a percentage.
+# Same as: --scrollbar
+# scrollbar = false
+
+# Fade 2 rows at the top or bottom (and 4 columns at the sides when
+# lines are cut) toward the background wherever more content continues
+# off-screen. Never with the "less" preset.
+# Same as: --no-edge-fade (edge-fade = false)
+# edge-fade = true
+
+# The status line at the bottom: the file name, the lines shown and how
+# far into the file you are. When off, the text fills the whole window
+# (the keys line goes too). Messages and prompts still use the bottom
+# row, drawn over the text while they show. The terminal's title and
+# progress bar (and the scrollbar, when on) still show where you are.
+# Same as: --no-status-line (status-line = false)
+# status-line = true
+
+# A second line under the status line, the keys line, with the keys for
+# what is on screen, like "/ find · e edit · w wrap · ? help · q quit".
+# Messages and prompts show there too, so the status line never moves.
+# On in the "default" preset, off in the "less" preset: without it the
+# keys sit at the right of the status line. A window under 12 rows
+# shows one bottom row, the keys at the right of the status line.
+# Without hints (hints = false) it is off unless set here: then it
+# stays, blank, for messages and prompts.
+# Same as: --keys-line, --no-keys-line (keys-line = false)
+# keys-line = true
+
+# The keys for what is on screen: on the keys line, or at the right of
+# the status line without it. The commands go first when the window is
+# narrow; help and quit stay longest. Without them the bottom is the
+# status line alone, unless keys-line = true is set.
+# Same as: --no-hints (hints = false)
+# hints = true
+
+# Show the reading position in the terminal's own progress bar (OSC
+# 9;4) in Ghostty, WezTerm, iTerm2 and Windows Terminal. Never sent
+# inside tmux, which would swallow it.
+# Same as: --no-progress (progress = false)
+# progress = true
+
+# Show the file and the reading position in the terminal's tab or
+# window title while few runs:
+#   README.md - 40%
+#   README.md - END
+#   README.md - following
+#   README.md (2/3) - 40%      (several files open)
+# The title that was there before comes back when you quit or suspend
+# few, in terminals that keep a title stack; some shells fix it at the
+# next prompt anyway. Not set when few just prints a short file (-F).
+# Same as: --no-title (title = false)
+# title = true
+
+
+# -- Links -------------------------------------------------------------------
+
+# Web addresses in the text (https://, http://, ftp://, mailto: and www.
+# addresses) and the names of files that exist (src/main.rs:10:5, and the
+# files compiler errors and backtraces name) are underlined in blue, and
+# Cmd+click (macOS) or Ctrl+click opens them in terminals that support
+# hyperlinks. Links that other programs put in their output keep their
+# colours, get an underline and stay clickable whatever this says.
+# Same as: --no-links (links = false)
+# links = true
+
+
+# -- Moving ------------------------------------------------------------------
+
+# Smooth scrolling: moves glide to their destination instead of jumping.
+# Toggling line numbers slides their column in and out.
+# Over SSH, glides and slides are kept to 80 ms.
+# Animated pictures (GIF, WebP, PNG) play in terminals that play them;
+# turned off, they show their first frame.
+# Same as: --no-animation (animation = false)
+# animation = true
+
+# Scroll with the mouse wheel. few only asks for the wheel, so
+# selecting text with the mouse keeps working. Inside tmux, few needs
+# mouse reporting to get the wheel: hold Shift while selecting there.
+# Same as: --no-mouse (mouse = false)
+# mouse = true
+
+
+# -- Searching ---------------------------------------------------------------
+
+# How searches treat upper and lower case.
+#   "sensitive"    exactly as typed
+#   "smart"        ignore case unless the search has a capital letter
+#   "insensitive"  always ignore case
+# The default is "smart"; with the "less" preset it is "sensitive".
+# Toggle while reading: type -i (switches between "sensitive" and "smart").
+# Same as: -i, --ignore-case ("smart"); -I, --IGNORE-CASE
+#   ("insensitive")
+# case = "smart"
+
+
+# -- Starting and quitting ---------------------------------------------------
+
+# If a file, or the output piped in, fits on one screen, just print it
+# and exit. git turns this on through LESS=FRX.
+# Same as: -F, --quit-if-one-screen
+# quit-if-one-screen = false
+
+# Keep the last screen in the terminal after quitting, instead of
+# bringing back what was there before.
+# Same as: -X, --no-init
+# keep-screen-on-exit = false
+
+# "less" preset only: Ctrl+C quits. (The default preset always quits on
+# Ctrl+C, after first cancelling a running search or closing a prompt.)
+# Same as: -K, --quit-on-intr
+# quit-on-ctrl-c = false
+
+
+# -- Colours from other programs ---------------------------------------------
+
+# Output other programs coloured for a terminal (git, grep, ls,
+# journalctl) shows in its colours, and man pages show their bold and
+# underlined words. Set this to see the codes that make them instead: ^[
+# for each escape code, ^H for each backspace of a man page.
+# Same as: -r, --raw-control-chars (-R, --RAW-CONTROL-CHARS turns it off)
+# raw-control-chars = false
+
+
+# -- Text encodings ----------------------------------------------------------
+
+# What text is encoded in. "auto" tells it from the text: a byte-order
+# mark (UTF-8, UTF-16), else UTF-8 when the start reads as UTF-8, else a
+# guess from it (windows-1251, KOI8-U, Shift_JIS, GBK, Big5, EUC-KR, ...).
+# The status line names any encoding but UTF-8, so a wrong guess shows.
+# Any name a web browser knows works: "windows-1251", "koi8-r",
+# "shift_jis", "utf-16le". Pictures, PDFs and web pages say their own.
+# Same as: --encoding NAME
+# encoding = "auto"
+
+
+# -- Files few doesn't show itself -------------------------------------------
+
+# When LESSOPEN names an input preprocessor (lesspipe sets one up), few
+# runs it, as less does, for files it would show as plain text: compressed
+# files, archives and office documents then show what is in them.
+# Pictures, tables, highlighted files, man pages and coloured output still
+# show as few shows them. Setting LESSSECURE (to anything but nothing)
+# turns it off too.
+# Same as: -L, --no-lessopen (lessopen = false)
+# lessopen = true
+
+
+# -- Syntax highlighting -----------------------------------------------------
+
+# Colour theme for source code, markdown, diffs and other highlighted
+# files, and for man pages. "ansi" uses your terminal's own 16 colours, so
+# it follows your terminal's theme. The other names are full colour themes,
+# for example "Dracula", "GitHub", "Nord", "OneHalfDark", "Solarized (dark)"
+# or "gruvbox-dark". "few --list-syntax-themes" lists them all.
+# Same as: --syntax-theme NAME
+# syntax-theme = "ansi"
+
+
+# -- Images ------------------------------------------------------------------
+
+# How pictures (image files) are drawn.
+#   "auto"    find out: kitty, Ghostty, iTerm2, WezTerm and foot say who
+#             they are, and other terminals are asked when the first
+#             picture is shown
+#   "kitty"   the kitty graphics protocol (kitty, Ghostty, iTerm2 3.7
+#             or later)
+#   "iterm2"  iTerm2's inline images (older iTerm2, WezTerm), never
+#             inside tmux, which draws over them
+#   "sixel"   sixel graphics (foot, xterm, Konsole, zellij), never
+#             inside tmux, which draws over them
+#   "off"     never: a picture's place says what it is
+# Inside tmux, kitty's pictures need tmux to pass them through: put
+#   set -g allow-passthrough on
+# in ~/.tmux.conf.
+# Same as: --images HOW
+# images = "auto"
+
+# How large pictures show, as a browser sizes them: how many pixels of
+# the screen one pixel of the picture takes. "auto" asks macOS for the
+# display's scale (2 on a Retina display); elsewhere, or over SSH, it is
+# guessed from the size of the terminal's cells. 1, 2 or 3 sets it.
+# Same as: --image-scale N
+# image-scale = "auto"
+
+
+# -- Tables ------------------------------------------------------------------
+
+# The character between the fields of a table. "auto" finds it from the
+# file's name and its first lines; "tab" is a tab; or give one character,
+# such as ";" or "|". It cannot be a quote or a line break.
+# Same as: --csv-separator CHAR
+# csv-separator = "auto"
+
+# Whether the first row of a table names its columns. "auto" decides from
+# the rows; "yes" and "no" say so.
+# Same as: --csv-header HOW
+# csv-header = "auto"
+
+# How wide one column of a table grows, as a percentage of the window's
+# width (1 to 100), and how tall one row grows, as a percentage of the
+# window's height. Longer cells are cut.
+# Same as: --table-column-width N, --table-row-height N
+# table-column-width = 40
+# table-row-height = 20
+
+# Every other row of a table on a faint background, a shade of the
+# terminal's own. few asks the terminal for its colours; one that
+# doesn't tell them gets no stripes.
+# Same as: --table-stripes
+# table-stripes = false
+
+
+# -- PDF ---------------------------------------------------------------------
+
+# The blank rows above and below each page of a PDF (0 to 10), and the
+# blank columns either side of it (0 to 20).
+# Same as: --page-margin-rows N, --page-margin-cols N
+# page-margin-rows = 1
+# page-margin-cols = 2
+
+
+# -- Web pages ---------------------------------------------------------------
+
+# Open a web page as its article alone, as a reader view shows it: its
+# menus, sidebars and footers left out. A page with no article opens whole.
+# The a key switches between the two.
+# Same as: --article
+# article = false
+
+
+# -- Markdown ----------------------------------------------------------------
+
+# Which view of a markdown file opens first: "preview" shows it laid out,
+# with its tables, pictures and front matter; "source" shows the file as
+# it is written, highlighted. v shows the other (s in the less preset).
+# Same as: --markdown-opens VIEW
+# markdown-opens = "preview"
+
+
+# Debugging flags (--debug, --debug-stats) are command-line only.
