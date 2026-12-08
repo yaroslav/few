@@ -1466,9 +1466,11 @@ mod tests {
         let (master, tty) = pty();
         let slave = rustix::pty::ptsname(&master, Vec::new()).unwrap();
         let out = scratch("terminal");
-        let script =
-            "tty > \"$1\"; ps -o pgid= -p $$ >> \"$1\"; echo shown; echo \
-             said >&2
+        // Each answer on a line of its own, whether the tool ends it with
+        // a line end or not (some builds of tty don't).
+        let script = "echo \"$(tty)\" > \"$1\"; \
+             echo \"$(ps -o pgid= -p $$)\" >> \"$1\"; echo shown; \
+             echo said >&2
 read line; echo \"$line\" >> \"$1\"";
         let (done, finished) = mpsc::channel();
         let editor = tty.try_clone().unwrap();
