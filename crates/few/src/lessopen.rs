@@ -1398,6 +1398,20 @@ mod tests {
             .success()
     }
 
+    /// Whether the process `pid` is gone within a few seconds. One killed
+    /// after its parent died is reaped by init, in its own time, and until
+    /// then `kill -0` still finds it.
+    fn gone_soon(pid: &str) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while alive(pid) {
+            if Instant::now() > until {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -1538,7 +1552,7 @@ mod tests {
         let pid = fs::read_to_string(&pid).unwrap();
         run.close();
         assert_eq!(running.group_signals(), 1);
-        assert!(!alive(&pid));
+        assert!(gone_soon(&pid));
     }
 
     #[test]
@@ -1573,7 +1587,7 @@ mod tests {
             stopping.elapsed() < Duration::from_secs(5),
             "the stop waited"
         );
-        assert!(!alive(&pid_text()));
+        assert!(gone_soon(&pid_text()));
         assert_eq!(reader.join().unwrap(), b"x");
     }
 
@@ -1677,7 +1691,7 @@ mod tests {
                     "{lessopen}: {took:?}"
                 );
                 let pid = fs::read_to_string(&pid).unwrap();
-                assert!(!alive(&pid), "{lessopen}: {pid} is still there");
+                assert!(gone_soon(&pid), "{lessopen}: {pid} is still there");
                 // The worker runs on until it writes or ends.
                 if let Ok(worker) = fs::read_to_string(&worker) {
                     let _ = Command::new("kill").arg(&worker).status();
