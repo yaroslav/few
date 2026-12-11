@@ -2,11 +2,9 @@
 
 **few—an omnivorous terminal reader and pager. Not less: fewer.**
 
-![few showing a markdown preview, a photo, a PDF page and a CSV
-table](assets/screenshots/1.png)
+![few showing a markdown preview, a photo, a PDF page and a CSV table](https://raw.githubusercontent.com/yaroslav/few/main/assets/screenshots/1.png)
 
-![few showing its list of formats, highlighted source code, an EPUB book
-and a man page with its headings](assets/screenshots/2.png)
+![few showing its list of formats, highlighted source code, an EPUB book and a man page with its headings](https://raw.githubusercontent.com/yaroslav/few/main/assets/screenshots/2.png)
 
 **few** shows a file one screen at a time, like `less` and `more`: text and
 logs, **source code highlighted**, **markdown** laid out as on GitHub, the
