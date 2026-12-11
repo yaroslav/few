@@ -2,10 +2,6 @@
 
 **few—an omnivorous terminal reader and pager. Not less: fewer.**
 
-![few showing a markdown preview, a photo, a PDF page and a CSV table](https://raw.githubusercontent.com/yaroslav/few/main/assets/screenshots/1.png)
-
-![few showing its list of formats, highlighted source code, an EPUB book and a man page with its headings](https://raw.githubusercontent.com/yaroslav/few/main/assets/screenshots/2.png)
-
 **few** shows a file one screen at a time, like `less` and `more`: text and
 logs, **source code highlighted**, **markdown** laid out as on GitHub, the
 coloured output of git and other programs, man pages, **CSV and TSV files as
@@ -13,6 +9,10 @@ tables**, **pictures in more than twenty formats**, **PDFs** and DjVu files,
 **EPUB, FB2, MOBI and AZW3 books**, comics and manga, and web pages. Files
 compressed with gzip, xz, zstd and the like open as what they hold. It works
 as a drop-in for `less`.
+
+![few showing a markdown preview, a photo, a PDF page and a CSV table](https://raw.githubusercontent.com/yaroslav/few/main/assets/screenshots/1.png)
+
+![few showing its list of formats, highlighted source code, an EPUB book and a man page with its headings](https://raw.githubusercontent.com/yaroslav/few/main/assets/screenshots/2.png)
 
 - Beginner-friendly. Press `?` for help, `q` or `Esc` to quit. The mouse wheel
   scrolls.
