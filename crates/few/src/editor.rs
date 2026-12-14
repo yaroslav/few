@@ -58,23 +58,6 @@ const LAST_RESORT: &str = "vi";
 #[cfg(not(unix))]
 const LAST_RESORT: &str = "notepad";
 
-/// How the editor is run on `file`, told `line` when there is one: the
-/// editor is `$VISUAL`, else `$EDITOR` (as `var` reads them; empty counts as
-/// unset), else the first of `editor`, `nano` and `vi` that `on_path` finds
-/// (on Windows, `notepad`).
-///
-/// The value may carry arguments (`code --wait`). On Unix it is run by
-/// `sh` as `sh -c '<value> "$@"' <value> ARGS…`, as git runs its editor,
-/// so the shell reads the value but never the file's name; on Windows it is
-/// split at spaces. Its program is its first word as the shell reads it
-/// (quoted or escaped spaces kept), after any variables set for it
-/// (`NAME=value`); one the shell expands (`$EDITOR_PROGRAM`) is asked of
-/// the shell first. `found` says whether it is there: never when it expands
-/// to no program, so the file is never run in its place. The line is
-/// passed the way the editor takes it, known by the program's name (the
-/// last part of its path); any other editor gets the file alone. A relative
-/// name starting with `-` or `+` is given as `./NAME`, so it is never taken
-/// for an option.
 /// The editor the environment names: `$VISUAL`, else `$EDITOR`, a blank
 /// value counting as unset.
 fn chosen(var: &impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
@@ -100,6 +83,23 @@ pub fn named(var: impl Fn(&str) -> Option<OsString>) -> Option<String> {
     }
 }
 
+/// How the editor is run on `file`, told `line` when there is one: the
+/// editor is `$VISUAL`, else `$EDITOR` (as `var` reads them; empty counts as
+/// unset), else the first of `editor`, `nano` and `vi` that `on_path` finds
+/// (on Windows, `notepad`).
+///
+/// The value may carry arguments (`code --wait`). On Unix it is run by
+/// `sh` as `sh -c '<value> "$@"' <value> ARGS…`, as git runs its editor,
+/// so the shell reads the value but never the file's name; on Windows it is
+/// split at spaces. Its program is its first word as the shell reads it
+/// (quoted or escaped spaces kept), after any variables set for it
+/// (`NAME=value`); one the shell expands (`$EDITOR_PROGRAM`) is asked of
+/// the shell first. `found` says whether it is there: never when it expands
+/// to no program, so the file is never run in its place. The line is
+/// passed the way the editor takes it, known by the program's name (the
+/// last part of its path); any other editor gets the file alone. A relative
+/// name starting with `-` or `+` is given as `./NAME`, so it is never taken
+/// for an option.
 pub fn editor_call(
     var: impl Fn(&str) -> Option<OsString>,
     on_path: impl Fn(&str) -> bool,
