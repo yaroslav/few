@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The path of `path` as a URI writes it: its bytes as they are when they
 /// are ASCII letters, digits, `- . _ ~` or `/`, and as `%XX` otherwise
-/// (on Windows `/C:/x`, as `file:` URIs write drive paths).
+/// (on Windows `/C%3A/x`: the drive's colon is written `%3A`).
 pub fn encoded_path(path: &Path) -> String {
     let path = path_bytes(path);
     let mut out = String::with_capacity(path.len());

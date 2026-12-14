@@ -1,8 +1,6 @@
 //! The links of editors that open a file at a line: each editor's own
 //! form of a link to a file, a line and a column.
 
-use std::fmt::Write as _;
-
 /// How a link to a file in an editor is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Form {
@@ -63,19 +61,13 @@ impl EditorLinks {
             Form::File => {
                 out.push_str("://file");
                 out.push_str(path);
-                let _ = write!(out, ":{line}");
-                if let Some(column) = column {
-                    let _ = write!(out, ":{column}");
-                }
+                push_position(out, line, column);
             }
             Form::Remote(host) => {
                 out.push_str("://vscode-remote/ssh-remote+");
                 out.push_str(host);
                 out.push_str(path);
-                let _ = write!(out, ":{line}");
-                if let Some(column) = column {
-                    let _ = write!(out, ":{column}");
-                }
+                push_position(out, line, column);
             }
             Form::Query => {
                 out.push_str("://open?url=file://");
@@ -86,12 +78,41 @@ impl EditorLinks {
                         out.push(c);
                     }
                 }
-                let _ = write!(out, "&line={line}");
+                out.push_str("&line=");
+                push_number(out, line);
                 if let Some(column) = column {
-                    let _ = write!(out, "&column={column}");
+                    out.push_str("&column=");
+                    push_number(out, u64::from(column));
                 }
             }
         }
+    }
+}
+
+/// Appends `:{line}` and, when known, `:{column}`.
+fn push_position(out: &mut String, line: u64, column: Option<u32>) {
+    out.push(':');
+    push_number(out, line);
+    if let Some(column) = column {
+        out.push(':');
+        push_number(out, u64::from(column));
+    }
+}
+
+/// Appends the decimal digits of `n`, with no formatting machinery.
+fn push_number(out: &mut String, mut n: u64) {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for &d in &digits[at..] {
+        out.push(char::from(d));
     }
 }
 
@@ -223,6 +244,18 @@ mod tests {
                 "{name} {remote:?} {column:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_largest_numbers_are_written_whole() {
+        let links = EditorLinks::of("code", None).unwrap();
+        let mut out = String::new();
+        links.write(&mut out, "/a", 999_999_999, Some(u32::MAX));
+        assert_eq!(out, "vscode://file/a:999999999:4294967295");
+        let links = EditorLinks::of("mate", None).unwrap();
+        let mut out = String::new();
+        links.write(&mut out, "/a", 1, Some(u32::MAX));
+        assert_eq!(out, "txmt://open?url=file:///a&line=1&column=4294967295");
     }
 
     #[test]

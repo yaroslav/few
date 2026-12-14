@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use few::EditorLinks;
 use few::app::{App, AppEvent, FileView};
 use few_doc::Document;
 use few_fmt_text::AnsiStyler;
@@ -95,6 +96,9 @@ fn app(linked: bool) -> App {
     };
     let mut app =
         App::new(vec![FileView::new("out.txt".to_owned(), doc)], opts, SIZE);
+    if linked {
+        app.set_editor_links(EditorLinks::of("code", None));
+    }
     // Every reference on the screen is found.
     app.compose(&mut Frame::new(SIZE.0, SIZE.1));
     for check in app.take_link_checks() {
@@ -147,9 +151,10 @@ fn links_cost_no_allocation_per_frame() {
     assert_eq!(linked_rows(&f), (0..text_rows).collect::<Vec<_>>());
     for y in 0..text_rows {
         let to_file = (0..SIZE.0).any(|x| {
-            f.links
-                .at(x, y)
-                .is_some_and(|link| link.uri.starts_with("file:///w/src/"))
+            f.links.at(x, y).is_some_and(|link| {
+                link.uri.starts_with("vscode://file/w/src/")
+                    && link.uri.ends_with(".rs:3")
+            })
         });
         assert!(to_file, "row {y}");
     }

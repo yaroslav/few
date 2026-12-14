@@ -10,6 +10,7 @@ mod effects;
 mod keymap;
 pub mod lessopen;
 mod links;
+pub use links::EditorLinks;
 mod origin;
 mod paint;
 pub mod picture_files;

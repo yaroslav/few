@@ -70,9 +70,9 @@ impl RefStates {
     }
 
     /// The reference `text` was looked for by a check made in `generation`,
-    /// and the file `found` there, if any. Returns
-    /// the frame that last drew it while it was looked for; `None` when it
-    /// wasn't being looked for. An answer for a reference forgotten since
+    /// and the file `found` there, if any. Returns the frame that last
+    /// drew it while it was looked for; `None` when it wasn't being
+    /// looked for. An answer for a reference forgotten since
     /// (for room), or to a check made before the file was read again,
     /// counts for nothing: the reference is looked for again when met.
     pub fn answer(
