@@ -185,9 +185,9 @@ impl Checks<'_> {
     /// The encoded path of the file the reference `key` names, when it
     /// was found, for a glyph of it about to be drawn; `url_path` is a
     /// `file:` URL's path, `None` for a path as written. Past the frame's
-    /// lookups it is text. One met for the first time is queued to be looked for, when
-    /// the frame has room (else it waits for a later frame), or is text at
-    /// once when there is nowhere to look.
+    /// lookups it is text. One met for the first time is queued to be
+    /// looked for, when the frame has room (else it waits for a later
+    /// frame), or is text at once when there is nowhere to look.
     pub(super) fn look(
         &mut self,
         key: &str,
