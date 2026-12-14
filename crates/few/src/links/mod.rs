@@ -4,6 +4,8 @@
 //! they are drawn), and named for the terminal by where they are.
 
 mod checks;
+#[allow(dead_code)]
+mod editor;
 mod screen;
 mod uri;
 
@@ -14,8 +16,10 @@ use few_doc::{BlockId, FoundLink, FoundTarget, LinkId, StyledLine};
 
 use checks::names_this_machine;
 pub use checks::{Checks, LinkCheck, RefStates, Room};
+#[allow(unused_imports)]
+pub use editor::EditorLinks;
 pub use screen::{LinkScratch, ScreenLinks};
-pub use uri::{file_uri, percent_decode};
+pub use uri::{encoded_path, percent_decode};
 
 /// The most references to files one file keeps what was found of; the
 /// one met longest ago makes room for a new one.

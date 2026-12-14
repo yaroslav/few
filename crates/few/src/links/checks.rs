@@ -16,7 +16,7 @@ use lru::LruCache;
 
 use super::{
     CHECKS_IN_FLIGHT, CHECKS_PER_FRAME, LOOKUPS_PER_FRAME, REF_CACHE,
-    candidates, file_uri, on_another_machine, percent_decode,
+    candidates, encoded_path, on_another_machine, percent_decode,
 };
 
 /// What is known of a reference to a file.
@@ -90,7 +90,12 @@ impl RefStates {
         };
         *state = match found {
             Some(path) => RefState::File {
-                uri: file_uri(host, &path).into(),
+                uri: format!(
+                    "file://{}{}",
+                    host.unwrap_or_default(),
+                    encoded_path(&path)
+                )
+                .into(),
             },
             None => RefState::Nothing,
         };

@@ -1,29 +1,24 @@
-//! `file:` URIs: the one that few writes for a local file, and the path a
-//! `file:` URL in the text carries.
+//! `file:` URIs: the path few writes into the link of a local file, and
+//! the path a `file:` URL in the text carries.
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The `file:` URI of `path`, an absolute path on the machine `host`
-/// (none: the URI names no host): `file://HOST/PATH`, the path's bytes
-/// written as they are when they are ASCII letters, digits, `- . _ ~` or
-/// `/`, and as `%XX` otherwise.
-pub fn file_uri(host: Option<&str>, path: &Path) -> String {
+/// The path of `path` as a URI writes it: its bytes as they are when they
+/// are ASCII letters, digits, `- . _ ~` or `/`, and as `%XX` otherwise
+/// (on Windows `/C:/x`, as `file:` URIs write drive paths).
+pub fn encoded_path(path: &Path) -> String {
     let path = path_bytes(path);
-    let mut uri = String::with_capacity(
-        "file://".len() + host.map_or(0, str::len) + path.len(),
-    );
-    uri.push_str("file://");
-    uri.push_str(host.unwrap_or_default());
+    let mut out = String::with_capacity(path.len());
     for &b in path.iter() {
         if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
-            uri.push(char::from(b));
+            out.push(char::from(b));
         } else {
-            let _ = write!(uri, "%{b:02X}");
+            let _ = write!(out, "%{b:02X}");
         }
     }
-    uri
+    out
 }
 
 /// The bytes of `path` as a URI's path holds them.
@@ -89,23 +84,22 @@ mod tests {
 
     #[cfg(unix)]
     proptest! {
-        /// A path written into a URI holds only what a URI may hold as it
+        /// A path written for a URI holds only what a URI may hold as it
         /// is, and comes back whole when the URI's path is decoded.
         #[test]
-        fn a_path_comes_back_from_its_uri(
+        fn an_encoded_path_comes_back_when_decoded(
             path in "/[a-zA-Z0-9 %#?~ж./_-]{0,40}",
         ) {
-            let uri = file_uri(None, Path::new(&path));
-            let written = uri.strip_prefix("file://").unwrap();
+            let written = encoded_path(Path::new(&path));
             prop_assert!(
                 written
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric()
                         || b"-._~/%".contains(&b)),
                 "{}",
-                uri
+                written
             );
-            prop_assert_eq!(percent_decode(written), Some(path));
+            prop_assert_eq!(percent_decode(&written), Some(path));
         }
     }
 }
