@@ -21,6 +21,8 @@ pub struct LinkScratch {
     shown: Vec<ShownLink>,
     /// Each link's place in the frame's table, once a glyph of it is drawn.
     refs: Vec<Option<LinkRef>>,
+    /// The editor's link being written, kept for its room.
+    editor: String,
 }
 
 /// The links of a file as its blocks are drawn into a frame.
@@ -75,7 +77,12 @@ impl<'a> ScreenLinks<'a> {
         line: &StyledLine,
         i: usize,
     ) -> Option<LinkRef> {
-        let link = &self.scratch.shown[i];
+        let LinkScratch {
+            shown,
+            editor: scratch,
+            ..
+        } = &mut *self.scratch;
+        let link = &shown[i];
         let place = place_of(self.checks.file, self.block, link.at.start);
         let written = text(line, &link.at);
         Some(match &link.to {
@@ -88,10 +95,24 @@ impl<'a> ScreenLinks<'a> {
             LinkTo::Web { www: false } | LinkTo::RemoteFile => {
                 f.links.add(place, &[written])
             }
-            LinkTo::File { key, url_path, .. } => {
+            LinkTo::File {
+                key,
+                url_path,
+                line: at_line,
+                column,
+            } => {
                 let url_path = url_path.as_ref().map(|path| text(line, path));
-                let uri = self.checks.look(text(line, key), url_path)?;
-                f.links.add(place, &[uri])
+                let editor = self.checks.editor;
+                let host = self.checks.host.unwrap_or_default();
+                let path = self.checks.look(text(line, key), url_path)?;
+                match (editor, at_line) {
+                    (Some(links), Some(at_line)) => {
+                        scratch.clear();
+                        links.write(scratch, path, *at_line, *column);
+                        f.links.add(place, &[scratch])
+                    }
+                    _ => f.links.add(place, &["file://", host, path]),
+                }
             }
         })
     }
@@ -114,7 +135,7 @@ impl LinkSource for ScreenLinks<'_> {
         if layout.links.is_empty() && line.link_target(LinkId(0)).is_none() {
             return false;
         }
-        let LinkScratch { shown, refs } = &mut *self.scratch;
+        let LinkScratch { shown, refs, .. } = &mut *self.scratch;
         resolve(line, &layout.links, self.checks.host, shown);
         refs.clear();
         refs.resize(shown.len(), None);

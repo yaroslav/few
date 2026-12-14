@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use lru::LruCache;
 
 use super::{
-    CHECKS_IN_FLIGHT, CHECKS_PER_FRAME, LOOKUPS_PER_FRAME, REF_CACHE,
-    candidates, encoded_path, on_another_machine, percent_decode,
+    CHECKS_IN_FLIGHT, CHECKS_PER_FRAME, EditorLinks, LOOKUPS_PER_FRAME,
+    REF_CACHE, candidates, encoded_path, on_another_machine, percent_decode,
 };
 
 /// What is known of a reference to a file.
@@ -27,10 +27,12 @@ pub enum RefState {
         /// The frame that last drew it.
         seen: u64,
     },
-    /// It is a regular file, linked as `uri` (its canonical path's).
+    /// It is a regular file.
     File {
-        /// The `file:` URI the link leads to.
-        uri: Box<str>,
+        /// Its canonical path as a URI path (see
+        /// [`encoded_path`](super::encoded_path)), without `file://` or
+        /// a host.
+        path: Box<str>,
     },
     /// Nothing few links to: no regular file, or nowhere to look.
     Nothing,
@@ -68,7 +70,7 @@ impl RefStates {
     }
 
     /// The reference `text` was looked for by a check made in `generation`,
-    /// and the file `found` there (on the machine `host`), if any. Returns
+    /// and the file `found` there, if any. Returns
     /// the frame that last drew it while it was looked for; `None` when it
     /// wasn't being looked for. An answer for a reference forgotten since
     /// (for room), or to a check made before the file was read again,
@@ -78,7 +80,6 @@ impl RefStates {
         text: &str,
         generation: u64,
         found: Option<PathBuf>,
-        host: Option<&str>,
     ) -> Option<u64> {
         if generation != self.generation {
             return None;
@@ -90,12 +91,7 @@ impl RefStates {
         };
         *state = match found {
             Some(path) => RefState::File {
-                uri: format!(
-                    "file://{}{}",
-                    host.unwrap_or_default(),
-                    encoded_path(&path)
-                )
-                .into(),
+                path: encoded_path(&path).into(),
             },
             None => RefState::Nothing,
         };
@@ -175,6 +171,8 @@ pub struct Checks<'a> {
     pub home: Option<&'a Path>,
     /// This machine's name, which a `file:` URL may name.
     pub host: Option<&'a str>,
+    /// The editor a reference with a line links to, if few knows one.
+    pub editor: Option<&'a EditorLinks>,
     /// The frame being drawn.
     pub frame: u64,
     /// The references to look for, as they are met.
@@ -184,10 +182,10 @@ pub struct Checks<'a> {
 }
 
 impl Checks<'_> {
-    /// The URI of the file the reference `key` names, when it was found,
-    /// for a glyph of it about to be drawn; `url_path` is a `file:` URL's
-    /// path, `None` for a path as written. Past the frame's lookups it is
-    /// text. One met for the first time is queued to be looked for, when
+    /// The encoded path of the file the reference `key` names, when it
+    /// was found, for a glyph of it about to be drawn; `url_path` is a
+    /// `file:` URL's path, `None` for a path as written. Past the frame's
+    /// lookups it is text. One met for the first time is queued to be looked for, when
     /// the frame has room (else it waits for a later frame), or is text at
     /// once when there is nowhere to look.
     pub(super) fn look(
@@ -212,7 +210,7 @@ impl Checks<'_> {
             }
         }
         match self.states.peek(key) {
-            Some(RefState::File { uri, .. }) => Some(uri),
+            Some(RefState::File { path }) => Some(path),
             _ => None,
         }
     }

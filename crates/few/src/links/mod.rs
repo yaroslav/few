@@ -4,7 +4,6 @@
 //! they are drawn), and named for the terminal by where they are.
 
 mod checks;
-#[allow(dead_code)]
 mod editor;
 mod screen;
 mod uri;
@@ -16,7 +15,6 @@ use few_doc::{BlockId, FoundLink, FoundTarget, LinkId, StyledLine};
 
 use checks::names_this_machine;
 pub use checks::{Checks, LinkCheck, RefStates, Room};
-#[allow(unused_imports)]
 pub use editor::EditorLinks;
 pub use screen::{LinkScratch, ScreenLinks};
 pub use uri::{encoded_path, percent_decode};
@@ -103,6 +101,11 @@ pub enum LinkTo {
         /// The bytes of a `file:` URL's path, which is looked for
         /// decoded; `None` for a path as written.
         url_path: Option<Range<u32>>,
+        /// The line a path as written names, which the editor's link
+        /// opens; `None` for a `file:` URL or a path without one.
+        line: Option<u64>,
+        /// The column after that line, when written.
+        column: Option<u32>,
     },
 }
 
@@ -168,10 +171,14 @@ pub fn resolve(
             FoundTarget::FileUrl { path, .. } => LinkTo::File {
                 key: link.at.clone(),
                 url_path: Some(path.clone()),
+                line: None,
+                column: None,
             },
-            FoundTarget::File { path, .. } => LinkTo::File {
+            FoundTarget::File { path, line, column } => LinkTo::File {
                 key: path.clone(),
                 url_path: None,
+                line: *line,
+                column: *column,
             },
         };
         out.push(ShownLink {

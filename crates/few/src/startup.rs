@@ -2622,6 +2622,7 @@ fn coloured_screen(
         base: None,
         home: here.home.as_deref(),
         host: here.name.as_deref(),
+        editor: None,
         frame: 0,
         queue: &mut queue,
         room: &mut room,
