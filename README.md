@@ -1170,7 +1170,8 @@ Insiders, VSCodium, Cursor, Zed, TextMate or MacVim, a name with a line
 number opens that editor at the line, and at the column when there is one.
 Over SSH, VS Code and its kin open the file on the machine few runs on, by
 that machine's name, so your own machine has to reach it by that name (an
-ssh alias or Tailscale does). With any other editor a click works as before.
+ssh alias or Tailscale does). With Zed, TextMate and MacVim over SSH, and
+with any other editor, a click works as before.
 A name whose file turns up later becomes a link when you come back to few from
 the editor (`e`) or the shell (`Ctrl+Z`), or reload the file with `r`. A
 `file:` URL naming another machine is a link as written, without looking for
