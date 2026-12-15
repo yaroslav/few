@@ -49,7 +49,7 @@ impl EditorLinks {
     /// Appends to `out` the link to the file at `path`, an
     /// [`encoded_path`](super::encoded_path), at `line` and, when known,
     /// `column`.
-    pub fn write(
+    pub(crate) fn write(
         &self,
         out: &mut String,
         path: &str,
