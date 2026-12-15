@@ -36,7 +36,8 @@ it:
     file's link. Open each as the checklist item says (Cmd+click on macOS,
     Ctrl+click elsewhere, unless it says otherwise): the address opens in the
     browser, the file in what the terminal opens files with. Nothing opens
-    where the item says `links not supported`.
+    where the item says `links not supported`. With `EDITOR=code`, a click on
+    `src/main.rs:2:5` opens VS Code at line 2, column 5.
 12. `few photo.png`, then `+` three times, `→`, `-`, `0`: the picture grows,
     with nothing left of either size around it; `→` shows its right part; `0`
     brings back the starting size. In Ghostty and kitty each `+` and `-`

@@ -2,7 +2,7 @@
 .\" and every key of both presets, has its entry here: the few crate's
 .\" tests (startup/tests/man_page.rs) check that, and mandoc -T lint
 .\" checks the markup. ASCII only; an option's dashes are written \-.
-.TH FEW 1 2026-12-08 "few" "User Commands"
+.TH FEW 1 2026-12-15 "few" "User Commands"
 .SH NAME
 few \- an omnivorous terminal reader and pager
 .SH SYNOPSIS
@@ -678,6 +678,10 @@ How bold and underlined words in man pages look, as in less.
 The editor
 .B e
 opens, the first one set; else the first of editor, nano and vi found.
+It is also the editor that links to a file's line open in, when it is
+VS Code, VS Code Insiders, VSCodium, Cursor, Zed, TextMate or MacVim.
+Over SSH only VS Code and its kin do, opening the file on the machine few
+runs on; with Zed, TextMate and MacVim a click there opens the file as before.
 .TP
 .B NO_COLOR
 Set and not empty, it keeps few's own messages and help plain.

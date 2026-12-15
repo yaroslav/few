@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use super::stdin::plain_opts;
 use super::*;
-use crate::links::{CHECKS_PER_FRAME, LinkCheck, REF_CACHE};
+use crate::links::{CHECKS_PER_FRAME, EditorLinks, LinkCheck, REF_CACHE};
 
 /// The link of cell `(x, y)`: its id and where it leads.
 pub(super) fn link_at(
@@ -114,4 +114,64 @@ fn more_references_on_screen_than_the_cache_holds_settle() {
         }
     }
     assert!(linked > CHECKS_PER_FRAME, "{linked} linked");
+}
+
+#[test]
+fn a_reference_with_a_line_opens_the_editor_there() {
+    let lines = [
+        "error at src/main.rs:12:5",
+        "see src/main.rs:30",
+        "logo src/logo.png",
+        "file:///w/notes.txt",
+    ];
+    let found = |text: &str| match text {
+        "src/main.rs" => Some("/w/src/main.rs"),
+        "src/logo.png" => Some("/w/src/logo.png"),
+        "file:///w/notes.txt" => Some("/w/notes.txt"),
+        _ => None,
+    };
+    let shown = |editor: Option<EditorLinks>| {
+        let view = file_over("log.txt", mem(&lines), true);
+        let mut a = on_box(App::new(vec![view], plain_opts(), (40, 6)));
+        a.set_editor_links(editor);
+        frame(&mut a);
+        let answers: Vec<AppEvent> = a
+            .take_link_checks()
+            .iter()
+            .map(|c| answering(c, found(&c.text)))
+            .collect();
+        feed(&mut a, answers);
+        let f = frame(&mut a);
+        [(9, 0), (4, 1), (5, 2), (0, 3)].map(|(x, y)| link_at(&f, x, y))
+    };
+    let with = shown(EditorLinks::of("code", None));
+    let uris: Vec<Option<&str>> = with
+        .iter()
+        .map(|l| l.as_ref().map(|(_, uri)| uri.as_str()))
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            Some("vscode://file/w/src/main.rs:12:5"),
+            Some("vscode://file/w/src/main.rs:30"),
+            Some("file://box/w/src/logo.png"),
+            Some("file://box/w/notes.txt"),
+        ]
+    );
+    assert_ne!(with[0].as_ref().unwrap().0, with[1].as_ref().unwrap().0);
+
+    let without = shown(None);
+    let uris: Vec<Option<&str>> = without
+        .iter()
+        .map(|l| l.as_ref().map(|(_, uri)| uri.as_str()))
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            Some("file://box/w/src/main.rs"),
+            Some("file://box/w/src/main.rs"),
+            Some("file://box/w/src/logo.png"),
+            Some("file://box/w/notes.txt"),
+        ]
+    );
 }

@@ -22,7 +22,8 @@ as a drop-in for `less`.
   counted in the background. Output piped in shows as it arrives.
 - Clickable. Web addresses and the names of files that exist, in compiler
   errors and backtraces too, become links you open with Cmd+click or
-  Ctrl+click, in terminals that support links.
+  Ctrl+click, in terminals that support links. A file with a line number can
+  open in your editor at that line.
 
 How few compares with less, more and other tools: [few and other
 tools](#few-and-other-tools).
@@ -263,9 +264,9 @@ closely: it reads `$LESS`, takes the flags and start commands of less, and
   pictures or pages to mark.
 - It turns web addresses and the names of files that exist in any text,
   compiler errors and backtraces included, into links you can Cmd+click or
-  Ctrl+click. less finds neither in the text; with `-R` it passes the links
-  programs write, as few does, and its `^O` keys step through them and open
-  one.
+  Ctrl+click, a file's line in your editor too. less finds neither in the
+  text; with `-R` it passes the links programs write, as few does, and its
+  `^O` keys step through them and open one.
 - It is set up for beginners: `q` or `Esc` quits, `?` shows help, a line at
   the bottom shows the keys for what is on screen, and the mouse wheel
   scrolls. less turns the wheel on with `--mouse`, its help key is `h`, and
@@ -1163,8 +1164,15 @@ name (`src/main.rs:10:5`, `File "x.py", line 12`, `at x.js:12:5`,
 `(Foo.java:42)`, `x.go:12`, `x.c(12)`); and `file:` URLs naming this machine.
 A name becomes a link once few has found the file, next to the file you are
 reading or in the folder few started in (for piped text, only there); a
-folder is no link. A click opens the file the way your terminal opens files. A
-name whose file turns up later becomes a link when you come back to few from
+folder is no link. A click opens the file the way your terminal opens files.
+When `VISUAL` or `EDITOR` (the editor `e` opens) names VS Code, VS Code
+Insiders, VSCodium, Cursor, Zed, TextMate or MacVim, a name with a line
+number opens that editor at the line, and at the column when there is one.
+Over SSH, VS Code and its kin open the file on the machine few runs on, by
+that machine's name, so your own machine has to reach it by that name (an
+ssh alias or Tailscale does). With Zed, TextMate and MacVim over SSH, and
+with any other editor, a click works as before.
+A name whose file turns up later becomes a link when you come back to few from
 the editor (`e`) or the shell (`Ctrl+Z`), or reload the file with `r`. A
 `file:` URL naming another machine is a link as written, without looking for
 the file.

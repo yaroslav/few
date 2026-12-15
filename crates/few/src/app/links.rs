@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::App;
 use crate::links::{
-    Checks, LinkCheck, LinkScratch, RefStates, Room, ScreenLinks,
+    Checks, EditorLinks, LinkCheck, LinkScratch, RefStates, Room, ScreenLinks,
 };
 
 /// What drawing links keeps from frame to frame.
@@ -25,6 +25,8 @@ pub(super) struct AppLinks {
     home: Option<PathBuf>,
     /// This machine's name, for `file:` URIs.
     host: Option<String>,
+    /// The editor a reference with a line links to.
+    editor: Option<EditorLinks>,
     /// The frames composed so far: the one being drawn, while it is (the
     /// first is 1).
     frames: u64,
@@ -77,6 +79,7 @@ impl AppLinks {
             queue,
             home,
             host,
+            editor,
             frames,
             room,
             ..
@@ -87,6 +90,7 @@ impl AppLinks {
             base,
             home: home.as_deref(),
             host: host.as_deref(),
+            editor: editor.as_ref(),
             frame: *frames,
             queue,
             room,
@@ -117,6 +121,12 @@ impl App {
         self.links.host = host;
     }
 
+    /// Sets the editor a reference to a file with a line links to (`None`:
+    /// such a reference links to the file, as one without a line does).
+    pub fn set_editor_links(&mut self, links: Option<EditorLinks>) {
+        self.links.editor = links;
+    }
+
     /// The reference `text` in `file` was looked for by a check made in
     /// `generation`, and its file `found` there, if any. The frame is
     /// drawn again when it becomes a link the last frame drew, or when the
@@ -130,11 +140,10 @@ impl App {
     ) {
         self.links.sent = self.links.sent.saturating_sub(1);
         let linked = found.is_some();
-        let host = self.links.host.as_deref();
         let seen = self
             .files
             .get_mut(file)
-            .and_then(|fv| fv.refs.answer(text, generation, found, host));
+            .and_then(|fv| fv.refs.answer(text, generation, found));
         let shown =
             linked && file == self.current && seen == Some(self.links.frames);
         if shown || self.links.room.deferred {

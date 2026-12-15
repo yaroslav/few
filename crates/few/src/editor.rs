@@ -58,6 +58,31 @@ const LAST_RESORT: &str = "vi";
 #[cfg(not(unix))]
 const LAST_RESORT: &str = "notepad";
 
+/// The editor the environment names: `$VISUAL`, else `$EDITOR`, a blank
+/// value counting as unset.
+fn chosen(var: &impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(var)
+        .find(|value| !value.to_string_lossy().trim().is_empty())
+}
+
+/// The name of the program the environment's editor runs (the last part
+/// of its path), when that can be told without a shell or a search of
+/// `PATH`: none for no editor, or for one whose program a shell would
+/// have to expand.
+pub fn named(var: impl Fn(&str) -> Option<OsString>) -> Option<String> {
+    let value = chosen(&var)?;
+    match program(&value) {
+        Program::Named(path) => Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+        #[cfg(unix)]
+        Program::Expanded => None,
+        Program::Nothing => None,
+    }
+}
+
 /// How the editor is run on `file`, told `line` when there is one: the
 /// editor is `$VISUAL`, else `$EDITOR` (as `var` reads them; empty counts as
 /// unset), else the first of `editor`, `nano` and `vi` that `on_path` finds
@@ -81,14 +106,10 @@ pub fn editor_call(
     file: &Path,
     line: Option<u64>,
 ) -> EditorCall {
-    let value = ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(var)
-        .find(|value| !value.to_string_lossy().trim().is_empty())
-        .unwrap_or_else(|| {
-            let found = ON_PATH.iter().find(|name| on_path(name));
-            OsString::from(found.copied().unwrap_or(LAST_RESORT))
-        });
+    let value = chosen(&var).unwrap_or_else(|| {
+        let found = ON_PATH.iter().find(|name| on_path(name));
+        OsString::from(found.copied().unwrap_or(LAST_RESORT))
+    });
     let shown = value.to_string_lossy().into_owned();
     let program = match program(&value) {
         Program::Named(path) => Some(path),

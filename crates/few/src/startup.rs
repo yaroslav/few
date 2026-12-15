@@ -43,8 +43,11 @@ use crate::app::{
     Origin, Original, Stamp, Stream,
 };
 use crate::config_file;
+use crate::editor;
 use crate::lessopen::MadeRun;
-use crate::links::{Checks, LinkScratch, RefStates, Room, ScreenLinks};
+use crate::links::{
+    Checks, EditorLinks, LinkScratch, RefStates, Room, ScreenLinks,
+};
 use crate::origin::{
     FileOrigin, Highlighting, MAN_PAGE, STDIN, StdinBytes, detects_a_page,
     is_book_file, is_page, is_pipe, open_pipe, open_stdin, opening_together,
@@ -1198,16 +1201,30 @@ struct ThisMachine {
     name: Option<String>,
     /// The home folder, where a `~/` path leads.
     home: Option<PathBuf>,
+    /// How links to a line of a file lead to the editor the environment
+    /// names, when there is one few knows.
+    editor: Option<EditorLinks>,
 }
 
 impl ThisMachine {
     /// As the system and the environment `env` tell.
     fn of(env: Env) -> ThisMachine {
+        let name = platform::hostname();
         ThisMachine {
-            name: platform::hostname(),
+            editor: editor_links(env, name.as_deref()),
+            name,
             home: home(env),
         }
     }
+}
+
+/// The links to lines of files the editor in `$VISUAL` or `$EDITOR` takes.
+/// Over SSH they name `host`, this machine; without one there is no link
+/// that would lead anywhere.
+fn editor_links(env: Env, host: Option<&str>) -> Option<EditorLinks> {
+    let remote = if over_ssh(env) { Some(host?) } else { None };
+    let name = editor::named(|key| env(key).map(OsString::from))?;
+    EditorLinks::of(&name, remote)
 }
 
 /// Reads and checks the config file. A missing file is nothing to say; a
@@ -2622,6 +2639,7 @@ fn coloured_screen(
         base: None,
         home: here.home.as_deref(),
         host: here.name.as_deref(),
+        editor: here.editor.as_ref(),
         frame: 0,
         queue: &mut queue,
         room: &mut room,
@@ -3166,9 +3184,10 @@ fn page(
     app.set_over_ssh(over_ssh(env));
     let files = PictureFilesClosed(picture_files(env));
     app.set_picture_files(files.0.clone());
-    let ThisMachine { name, home } = ThisMachine::of(env);
+    let ThisMachine { name, home, editor } = ThisMachine::of(env);
     app.set_home(home);
     app.set_hostname(name);
+    app.set_editor_links(editor);
     app.set_config_file(config.file.as_deref());
     if let Some(message) = startup_message(&config.errors, &inputs.skipped) {
         app.show_error(message);
@@ -4399,6 +4418,60 @@ mod tests {
     // ---- the terminal ----
 
     #[test]
+    fn the_editor_in_the_environment_chooses_how_links_to_lines_look() {
+        const SSH: (&str, &str) = ("SSH_CONNECTION", "1.2.3.4 1 5.6.7.8 22");
+        const CODE: &str = "vscode://file/w/a.rs:3:4";
+        // (the variables set, this machine's name, the link written).
+        type Row<'a> =
+            (&'a [(&'a str, &'a str)], Option<&'a str>, Option<&'a str>);
+        let rows: [Row; 14] = [
+            (&[("EDITOR", "code")], Some("box"), Some(CODE)),
+            (&[("EDITOR", "code --wait")], Some("box"), Some(CODE)),
+            (
+                &[("EDITOR", "/usr/local/bin/code")],
+                Some("box"),
+                Some(CODE),
+            ),
+            (&[("EDITOR", "FOO=1 code")], Some("box"), Some(CODE)),
+            (
+                &[("VISUAL", "zed"), ("EDITOR", "code")],
+                Some("box"),
+                Some("zed://file/w/a.rs:3:4"),
+            ),
+            (
+                &[("VISUAL", " "), ("EDITOR", "mate")],
+                Some("box"),
+                Some("txmt://open?url=file:///w/a.rs&line=3&column=4"),
+            ),
+            (&[("EDITOR", "vim")], Some("box"), None),
+            (&[], Some("box"), None),
+            (&[("EDITOR", "$HOME/bin/code")], Some("box"), None),
+            (&[("EDITOR", "~/bin/code")], Some("box"), None),
+            (
+                &[("EDITOR", "code"), SSH],
+                Some("box"),
+                Some("vscode://vscode-remote/ssh-remote+box/w/a.rs:3:4"),
+            ),
+            (&[("EDITOR", "code"), ("SSH_TTY", "/dev/pts/1")], None, None),
+            (&[("EDITOR", "zed"), SSH], Some("box"), None),
+            (&[("EDITOR", "code"), SSH], None, None),
+        ];
+        for (vars, host, want) in rows {
+            let env = |k: &str| {
+                vars.iter()
+                    .find(|(key, _)| *key == k)
+                    .map(|(_, v)| (*v).to_owned())
+            };
+            let written = editor_links(&env, host).map(|links| {
+                let mut out = String::new();
+                links.write(&mut out, "/w/a.rs", 3, Some(4));
+                out
+            });
+            assert_eq!(written.as_deref(), want, "{vars:?} {host:?}");
+        }
+    }
+
+    #[test]
     fn how_images_are_drawn_from_the_option_and_the_environment() {
         use crate::app::Graphics::{Ask, Known};
         use few_graphics::Protocol::{self, Kitty};
@@ -4505,10 +4578,7 @@ mod tests {
         else {
             return None;
         };
-        let here = ThisMachine {
-            name: None,
-            home: None,
-        };
+        let here = ThisMachine::default();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = print_fitting(
             &files[0], size, stopped, &opts, &here, &mut out, &mut err,

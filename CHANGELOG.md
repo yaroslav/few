@@ -4,6 +4,11 @@
 
 ### Added
 
+- Clicking a file name with a line number, such as `src/main.rs:12:5`,
+  opens VS Code, Cursor, VSCodium, Zed, TextMate or MacVim at that line
+  when `VISUAL` or `EDITOR` names it. Over SSH only VS Code and its kin
+  do, opening the file on the machine few runs on; with Zed, TextMate and
+  MacVim a click there opens the file as before.
 - Installing with Homebrew, from its own tap:
   `brew install yaroslav/tap/few`.
 - Installing with mise, from the Releases page:
