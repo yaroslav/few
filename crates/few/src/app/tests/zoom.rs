@@ -688,3 +688,44 @@ fn the_store_question_is_no_file_failure_and_its_id_is_no_pictures() {
     assert_eq!(deleted.len(), 1);
     assert!(deleted[0].starts_with(b"\x1bPtmux;"));
 }
+
+#[test]
+fn a_zoom_kept_past_the_store_after_a_resize_says_so_in_place() {
+    // A picture of 300×100 px drawn from its vectors, in 10×20 px cells.
+    // At 200%, 600×200 px over 60×10 cells, 480,000 bytes of the 500,000
+    // held; at 250%, 750×260 px padded, 780,000. The blank picture the
+    // terminal would be asked with is four bytes, which no step fits.
+    let mut a = kitty(TestImage::drawn_from_vectors((300, 100)), (60, 10));
+    a.set_store(500_000, (1, 1));
+    // Told, so larger cells don't pass for a denser display.
+    a.set_display_scale(DisplayScale::Known(Some(1)));
+    fake_clock(&mut a);
+    drawn(&mut a);
+    for _ in 0..20 {
+        press(&mut a, "+");
+        drawn(&mut a);
+    }
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+
+    // In cells of 17×37 px the same size takes 36×6 cells, padded to
+    // 612×222 px: 543,456 bytes. It isn't drawn, and its place says why.
+    a.set_cell_px(Some((17, 37)));
+    feed(&mut a, [AppEvent::Resize(60, 10)]);
+    let f = frame(&mut a);
+    assert!(a.take_decode().is_none(), "drawn all the same");
+    let said = "[image: pic.png — the terminal has no room for it]";
+    let rows: Vec<String> = (0..9).map(|y| row_text(&f, y)).collect();
+    assert!(rows.iter().any(|r| r.trim() == said), "{rows:#?}");
+    assert!(placed(&f).is_empty());
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+    assert_eq!(
+        a.message(),
+        Some("Can't show pic.png: the terminal has no room for it")
+    );
+
+    // `-` brings it back within: 175%, 525×175 px over 31×5 cells, padded
+    // to 527×185 px, 389,980 bytes.
+    press(&mut a, "-");
+    drawn(&mut a);
+    assert!(!placed(&frame(&mut a)).is_empty());
+}

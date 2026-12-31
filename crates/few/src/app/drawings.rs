@@ -8,6 +8,10 @@
 //! stands in. What a document's view adds (a page's search hit drawn into it,
 //! a zoom asked) it hands in.
 //!
+//! What a kitty terminal holds of them bounds the blocks ahead too; a block
+//! on screen, or one a zoom asked shows, that it has no room for beside the
+//! others says so in its place, and is drawn once it has.
+//!
 //! A block decoded whole (a scanned page, once zoomed) keeps those pixels
 //! while its view shows, the blocks together within the pictures' cap: every
 //! later drawing of it, at any zoom, the fit included, is drawn from them.
@@ -26,7 +30,8 @@ use few_doc::{
 use few_graphics::{KittyImage, Protocol};
 
 use super::images::{
-    Outcome, PixelsFrom, Placed, ReadyImage, new_generation, render_px,
+    NO_ROOM, Outcome, PixelsFrom, Placed, ReadyImage, kitty_bytes,
+    new_generation, render_px,
 };
 use super::{App, FileView};
 use crate::ui::ImageRows;
@@ -125,6 +130,8 @@ pub(super) struct BlockDrawings {
     started: Option<(u64, Instant)>,
     /// How long the last drawing took: one drawing's time.
     pub(super) took: Duration,
+    /// How many of the plan's first blocks a zoom asked shows.
+    asked: usize,
     /// How many of the plan's first blocks the screen shows (those a zoom
     /// asked shows, and those on screen).
     on_screen: usize,
@@ -170,24 +177,25 @@ pub(super) enum Next {
     },
 }
 
-/// What a block's drawing for `protocol`, placed as `fit`, holds while it is
-/// kept: iTerm2's its pixels, sixel's a byte each, kitty's its pixels when
-/// they go through files (`files`: they are written from them when the block
-/// is to be sent), else nothing counted (its tiles are kept packed). Nothing
-/// where nothing draws.
+/// What a block's drawing for `protocol`, placed as `fit` in cells of
+/// `cell_px`, holds while it is kept: iTerm2's its pixels, sixel's a byte
+/// each, kitty's what the terminal holds for it, whether its pixels go
+/// through files or not. Nothing where nothing draws.
 fn held_bytes(
     protocol: Option<Protocol>,
     fit: ImageFit,
     scalable: bool,
-    files: bool,
+    cell_px: (u16, u16),
 ) -> u64 {
-    let (w, h) = render_px(fit, protocol, scalable);
-    let pixels = u64::from(w) * u64::from(h);
+    let pixels = || {
+        let (w, h) = render_px(fit, protocol, scalable);
+        u64::from(w) * u64::from(h)
+    };
     match protocol {
-        Some(Protocol::Iterm2) => pixels.saturating_mul(4),
-        Some(Protocol::Kitty) if files => pixels.saturating_mul(4),
-        Some(Protocol::Sixel) => pixels,
-        Some(Protocol::Kitty) | None => 0,
+        Some(Protocol::Iterm2) => pixels().saturating_mul(4),
+        Some(Protocol::Sixel) => pixels(),
+        Some(Protocol::Kitty) => kitty_bytes(fit, scalable, cell_px),
+        None => 0,
     }
 }
 
@@ -243,11 +251,7 @@ impl BlockDrawings {
     /// Plans the blocks on screen, `rows`, laid out as `opts` say, top to
     /// bottom; then the blocks `around` them (of `doc`), nearest the way the
     /// reader goes first, each while what the plan holds, drawn through
-    /// `protocol` (through files with `files`), keeps within `budget`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the plan's blocks, and what decides what each holds"
-    )]
+    /// `protocol`, keeps within `budget`.
     pub(super) fn plan(
         &mut self,
         rows: &[ImageRows],
@@ -255,9 +259,9 @@ impl BlockDrawings {
         around: [Option<BlockId>; 2],
         doc: &dyn Document,
         protocol: Option<Protocol>,
-        files: bool,
         budget: u64,
     ) {
+        self.asked = self.plan.len();
         for r in rows {
             self.plan
                 .push((r.block, r.image.clone(), r.image.fit(opts)));
@@ -267,7 +271,8 @@ impl BlockDrawings {
             return;
         }
         let held = |(_, image, fit): &(BlockId, ImageBlock, ImageFit)| {
-            held_bytes(protocol, *fit, image.source.scalable(), files)
+            let scalable = image.source.scalable();
+            held_bytes(protocol, *fit, scalable, opts.cell_px)
         };
         let mut bytes: u64 = self.plan.iter().map(held).sum();
         for id in around.into_iter().flatten() {
@@ -291,36 +296,100 @@ impl BlockDrawings {
     /// once as too large to show, never tried, when its source can't be drawn
     /// that large); until it is drawn, a drawing of it as large with other
     /// marks, or another way, or none, stands in.
+    ///
+    /// With `store`, what kitty's terminal holds, the blocks a zoom asked
+    /// shows and, apart, those on screen are taken in the order planned
+    /// while each kind's bytes keep within it: one that would pass it, not
+    /// drawn yet, is failed with [`NO_ROOM`], never tried, until it fits.
     pub(super) fn use_planned(
         &mut self,
         protocol: Protocol,
         cell_px: (u16, u16),
         marks: impl Fn(BlockId) -> Option<(u64, Arc<[PageRect]>)>,
         reading: impl Fn(BlockId) -> u8,
+        store: Option<u64>,
     ) {
         let frame = self.frame;
-        for (block, image, fit) in &self.plan {
+        // What the blocks a zoom asked shows, and those on screen, take of
+        // the store: each in place while the other shows.
+        let mut taken = [0u64; 2];
+        for (i, (block, image, fit)) in self.plan.iter().enumerate() {
+            let source = &image.source;
+            let kind = if i < self.asked {
+                Some(0)
+            } else if i < self.on_screen {
+                Some(1)
+            } else {
+                None
+            };
+            // Whether the store holds it beside those before it of its
+            // kind: then it is counted. A block ahead is planned only
+            // within it.
+            let mut takes = || {
+                let (Some(store), Some(kind)) = (store, kind) else {
+                    return true;
+                };
+                let scalable = source.scalable();
+                let bytes = kitty_bytes(*fit, scalable, cell_px);
+                let sum = taken[kind].saturating_add(bytes);
+                let fits = sum <= store;
+                if fits {
+                    taken[kind] = sum;
+                }
+                fits
+            };
             let marked = marks(*block);
             let number = marked.as_ref().map_or(0, |(number, _)| *number);
             let wanted = DrawingWanted::new(protocol, fit, cell_px, number)
                 .reading(reading(*block));
-            let ready = match (self.drawings.iter_mut())
+            let (ready, no_room) = match (self.drawings.iter_mut())
                 .find(|d| d.block == *block && d.wanted == wanted)
             {
                 Some(d) => {
                     d.used = frame;
-                    matches!(d.outcome, Outcome::Ready { .. })
+                    let no_room = match &d.outcome {
+                        // Drawn: it stays, and counts.
+                        Outcome::Ready { .. } => {
+                            takes();
+                            false
+                        }
+                        Outcome::Pending => {
+                            let fits = takes();
+                            if !fits {
+                                d.outcome =
+                                    Outcome::Failed(NO_ROOM.to_owned());
+                                d.ids = 0..0;
+                            }
+                            !fits
+                        }
+                        // Those around it have changed: it may fit now.
+                        Outcome::Failed(reason) if reason == NO_ROOM => {
+                            let fits = takes();
+                            if fits {
+                                // A drawing asked before it failed is not
+                                // this one's.
+                                d.generation = new_generation();
+                                d.outcome = Outcome::Pending;
+                            }
+                            !fits
+                        }
+                        Outcome::Failed(_) => false,
+                    };
+                    (matches!(d.outcome, Outcome::Ready { .. }), no_room)
                 }
                 None => {
-                    // A block that can't be drawn this large says so in its
-                    // place, never tried.
-                    let source = &image.source;
+                    // A block that can't be drawn this large, or that the
+                    // terminal can't hold, says so in its place, never
+                    // tried.
                     let drawn =
                         render_px(*fit, Some(protocol), source.scalable());
-                    let outcome = if source.can_draw_at(drawn) {
-                        Outcome::Pending
+                    let (outcome, no_room) = if !source.can_draw_at(drawn) {
+                        let why = "too large to show".to_owned();
+                        (Outcome::Failed(why), false)
+                    } else if !takes() {
+                        (Outcome::Failed(NO_ROOM.to_owned()), true)
                     } else {
-                        Outcome::Failed("too large to show".to_owned())
+                        (Outcome::Pending, false)
                     };
                     self.drawings.push(BlockDrawing {
                         block: *block,
@@ -332,12 +401,13 @@ impl BlockDrawings {
                         used: frame,
                         placed: None,
                     });
-                    false
+                    (false, no_room)
                 }
             };
             // Until it is drawn, a drawing of the block as large with other
-            // marks, or none, stands in.
-            if !ready
+            // marks, or none, stands in (one the terminal has no room for
+            // shows why instead).
+            if !(ready || no_room)
                 && let Some(d) = stand_in(&mut self.drawings, *block, &wanted)
             {
                 d.used = frame;

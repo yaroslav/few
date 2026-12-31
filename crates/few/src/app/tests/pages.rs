@@ -383,3 +383,41 @@ fn iterm2_and_sixel_hold_pages_ahead_only_within_their_bytes() {
         assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4, 5], "{protocol:?}");
     }
 }
+
+#[test]
+fn kitty_pages_ahead_stay_within_the_store_and_a_page_past_it_says_so() {
+    // Each page is drawn 360×90 px and stored padded to its 36×5 cells of
+    // 10×20 px, 360×100 px: 144,000 bytes. Pages 1 to 4 show.
+    const PAGE: u64 = 144_000;
+    let stack = pages(8);
+    let mut a = showing(&stack, Some(Protocol::Kitty));
+    a.set_store(4 * PAGE, (1, 1));
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4]);
+    assert_eq!(a.page_drawings().len(), 4);
+
+    // Room for three: page 4, on screen, is never drawn, and says why on
+    // its row on screen.
+    let stack = pages(8);
+    let mut a = showing(&stack, Some(Protocol::Kitty));
+    a.set_store(3 * PAGE, (1, 1));
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    // Cut at the 36 columns of the pages' column.
+    let f = frame(&mut a);
+    assert_eq!(
+        row_text(&f, 22).trim(),
+        "[page 4 — the terminal has no room …"
+    );
+    assert_eq!(ids_drawn(&f).len(), 3);
+    assert_eq!(stack[3].renders(), 0);
+
+    // Scrolled a page down, pages 2 to 5 show: page 4 has room now and is
+    // drawn, and page 5 has none.
+    press(&mut a, "7j");
+    assert_eq!(draw_all(&mut a, &stack), [4]);
+    let f = frame(&mut a);
+    assert_eq!(
+        row_text(&f, 22).trim(),
+        "[page 5 — the terminal has no room …"
+    );
+    assert_eq!(ids_drawn(&f).len(), 3);
+}

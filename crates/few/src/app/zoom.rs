@@ -16,10 +16,11 @@
 //! the cover lies above it.
 //!
 //! A kitty terminal keeps the images few sends up to a total of bytes, and
-//! shows nothing for one past it: a step up stops where the picture or
-//! cover would need more than it holds. Until it is asked, it is taken to
-//! hold the least such a terminal does; the first step past that asks it,
-//! once, whether it holds more, and waits for its answer.
+//! shows nothing for one past it: a step up stops where the picture, the
+//! cover, or the pages that can show at once would need more than it holds.
+//! Until it is asked, it is taken to hold the least such a terminal does;
+//! the first step past that asks it, once, whether it holds more, and waits
+//! for its answer.
 
 use std::sync::Arc;
 
@@ -28,9 +29,9 @@ use few_doc::{
     LayoutOpts, PageMargins, Viewport, cover_fit, page_fit, zoomed_fit,
 };
 use few_fmt_image::MAX_SIXEL_PIXELS;
-use few_graphics::{KittyImage, Protocol};
+use few_graphics::Protocol;
 
-use super::images::{picture_block, render_px};
+use super::images::{kitty_bytes, picture_block, render_px};
 use super::marks::Spot;
 use super::pages::page_column;
 use super::{App, Stream};
@@ -142,8 +143,13 @@ struct Ladder {
 enum Fits {
     /// A picture ([`zoomed_fit`]).
     Picture,
-    /// A page among others, with these margins round it ([`page_fit`]).
-    Page(PageMargins),
+    /// A page among others, with these margins round it ([`page_fit`]), of
+    /// `count` pages shown over `text_rows` rows.
+    Page {
+        margins: PageMargins,
+        text_rows: u16,
+        count: u32,
+    },
     /// A book's cover, fitted to this many text rows ([`cover_fit`]).
     Cover(u16),
 }
@@ -159,7 +165,7 @@ impl Ladder {
             Fits::Picture => {
                 zoomed_fit(self.size, self.cell_px, self.width, scale, zoom)
             }
-            Fits::Page(margins) => page_fit(
+            Fits::Page { margins, .. } => page_fit(
                 self.size,
                 self.cell_px,
                 self.width,
@@ -245,17 +251,23 @@ impl Ladder {
     }
 
     /// The bytes kitty's terminal holds for the picture at `zoom`: four a
-    /// pixel of its drawing, padded to whole cells. Pages count nothing
-    /// here: how many of them show at once is not reckoned.
+    /// pixel of its drawing, padded to whole cells. For pages, those of the
+    /// page sized, times the most that show at once: as many as cover the
+    /// text rows and one more, where one ends and the next begins.
     fn stored(&self, zoom: ImageZoom) -> u64 {
-        if let Fits::Page(_) = self.fits {
-            return 0;
-        }
         let fit = self.fit(zoom);
-        let scalable = self.source.scalable();
-        let drawn = render_px(fit, Some(Protocol::Kitty), scalable);
-        let (shown, cells) = (fit.shown, self.cell_px);
-        KittyImage::stored_bytes_for(drawn, shown, cells, fit.cols, fit.rows)
+        let one = kitty_bytes(fit, self.source.scalable(), self.cell_px);
+        let Fits::Page {
+            margins,
+            text_rows,
+            count,
+        } = self.fits
+        else {
+            return one;
+        };
+        let rows = fit.rows.saturating_add(2 * u32::from(margins.rows()));
+        let most = u32::from(text_rows).div_ceil(rows.max(1)) + 1;
+        one.saturating_mul(u64::from(most.min(count)))
     }
 
     /// Whether the picture can be shown at `zoom`, reached going up or
@@ -340,6 +352,8 @@ impl App {
     /// page shows at the same percentage, in its own shape.
     fn page_ladder(&mut self) -> Option<Ladder> {
         let page = self.reference_page()?;
+        let count = self.file().paged.as_deref()?.book.units();
+        let text_rows = self.view_height();
         let opts = self.layout_opts();
         let scale = self.images.scale();
         Some(Ladder {
@@ -350,7 +364,11 @@ impl App {
             scale,
             fit_scale: scale,
             protocol: self.images.limiting_protocol(),
-            fits: Fits::Page(opts.page_margins),
+            fits: Fits::Page {
+                margins: opts.page_margins,
+                text_rows,
+                count,
+            },
             store: self.images.kitty_store(),
         })
     }

@@ -42,7 +42,7 @@ use crate::ui::{ImageLook, ImageRows, draw_page, draw_unshown_part};
 /// A document of pages, as its view shows it: what each page near the
 /// screen is drawn as.
 pub(crate) struct PagesView {
-    book: Arc<dyn Book>,
+    pub(super) book: Arc<dyn Book>,
     /// The text read from the pages, which a search of the pages goes
     /// through: its matches are places in it.
     pub(super) text: Arc<dyn Document>,
@@ -702,7 +702,8 @@ impl App {
         let drawing = self.images.drawing();
         let protocol = drawing.protocol();
         let cell_px = self.images.cell_px();
-        let budget = self.images.page_bytes;
+        let budget = self.images.plan_budget();
+        let store = self.images.kitty_store();
         let files = (self.images.files.as_ref())
             .is_some_and(|f| f.sending() == Sending::Files);
         let travel = self.travel;
@@ -773,13 +774,14 @@ impl App {
         };
         pages
             .drawings
-            .plan(rows, opts, around, doc, protocol, files, budget);
+            .plan(rows, opts, around, doc, protocol, budget);
         if let Some(protocol) = protocol {
             pages.drawings.use_planned(
                 protocol,
                 cell_px,
                 |page| hit_on(page).map(|h| (h.number, Arc::clone(&h.rects))),
                 &reading,
+                store,
             );
             // A zoom laid out at once: until every page on screen is drawn
             // at it, each shows a drawing of another size placed anew over

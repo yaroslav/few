@@ -19,10 +19,12 @@ use few_term::{Frame, Picture};
 use ratatui_core::layout::Rect;
 
 use super::drawings::{BlockDrawings, DrawingWanted};
-use super::images::{Drawing, Outcome, Showing};
+use super::images::{Drawing, NO_ROOM, Outcome, Showing};
 use super::{App, FileView};
 use crate::picture_files::Sending;
-use crate::ui::{ImageLook, ImageRows, draw_image, draw_lead};
+use crate::ui::{
+    ImageLook, ImageRows, draw_image, draw_lead, draw_unshown_part,
+};
 use few_doc::ImageZoom;
 
 /// The drawings of a preview's pictures.
@@ -177,7 +179,8 @@ impl App {
         let drawing = self.images.drawing();
         let protocol = drawing.protocol();
         let cell_px = self.images.cell_px();
-        let budget = self.images.page_bytes;
+        let budget = self.images.plan_budget();
+        let store = self.images.kitty_store();
         let files = (self.images.files.as_ref())
             .is_some_and(|f| f.sending() == Sending::Files);
         let travel = self.travel;
@@ -236,9 +239,9 @@ impl App {
             }
             _ => [None, None],
         };
-        drawings.plan(rows, opts, around, &**doc, protocol, files, budget);
+        drawings.plan(rows, opts, around, &**doc, protocol, budget);
         if let Some(protocol) = protocol {
-            drawings.use_planned(protocol, cell_px, |_| None, |_| 0);
+            drawings.use_planned(protocol, cell_px, |_| None, |_| 0, store);
         }
         let waits = |block, wanted: &DrawingWanted| {
             asked.is_some_and(|(_, cover, asked)| {
@@ -266,7 +269,7 @@ impl App {
                     }
                 }
                 // A failure shows as the picture's line from the next frame
-                // on.
+                // on, but for want of room, said over its cells.
                 Some(Outcome::Pending | Outcome::Failed(_)) | None => {
                     ImageLook::Blank
                 }
@@ -278,6 +281,11 @@ impl App {
                 0
             };
             let area = draw_image(f, text, r, fit, pan, &look);
+            if let Some(Outcome::Failed(reason)) = outcome
+                && reason == NO_ROOM
+            {
+                draw_unshown_part(f, area, reason);
+            }
             if let Some(lead) = rendered.picture_lead(r.block) {
                 draw_lead(f, text, r, &lead, fit.left);
             }
@@ -301,10 +309,12 @@ impl App {
             }
         }
         // A picture that can't be drawn is its line saying why, for good; one
-        // held back by drawings still at work elsewhere is tried again.
+        // held back by drawings still at work elsewhere is tried again, as is
+        // one the terminal has no room for, once it has.
         let mut reshown = false;
         drawings.drawings.retain(|d| match &d.outcome {
             Outcome::Failed(reason) if reason == BUSY => false,
+            Outcome::Failed(reason) if reason == NO_ROOM => true,
             Outcome::Failed(reason) => {
                 reshown |= rendered.picture_failed(d.block, reason);
                 false

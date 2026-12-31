@@ -880,8 +880,9 @@ text does.
 made smaller than one character cell, and it can't be made larger than few
 can draw it: few says `Can't zoom out further` or `Can't zoom in further`.
 In kitty, Ghostty and the other terminals that keep pictures the way kitty
-does, a picture zooms in as far as the terminal has room for it, then few
-says it can't zoom in further.
+does, a picture or a document's pages zoom in as far as the terminal has room
+for them, then few says it can't zoom in further. If a resize leaves no room
+for one, its place says so, and `-` or `0` brings it back.
 Each file keeps its own zoom, and reloading a file keeps it when the picture
 is the same size. An SVG is drawn from its vectors at every size, sharp. Other
 pictures are enlarged by the terminal itself in kitty, Ghostty, iTerm2 and

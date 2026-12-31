@@ -120,6 +120,10 @@ pub(super) const ANSWER_WAIT: Duration = Duration::from_millis(100);
 /// hold more).
 pub(super) const SMALL_STORE: u64 = 128 << 20;
 
+/// Why a picture or a page isn't drawn when kitty's terminal can't hold it
+/// beside what shows with it.
+pub(super) const NO_ROOM: &str = "the terminal has no room for it";
+
 /// The size of the blank picture the terminal is asked to hold, once, the
 /// first time a zoom needs more than [`SMALL_STORE`]: 320,000,000 bytes of
 /// RGBA, what Ghostty holds (kitty holds a little more).
@@ -494,6 +498,14 @@ impl Images {
     /// protocol.
     pub(super) fn kitty_store(&self) -> Option<u64> {
         (self.drawing() == Drawing::Kitty).then(|| self.store_budget())
+    }
+
+    /// The most the drawings of a view's blocks may hold while blocks ahead
+    /// are planned (see [`Images::page_bytes`]): for kitty's, no more than
+    /// the terminal holds.
+    pub(super) fn plan_budget(&self) -> u64 {
+        let held = self.page_bytes;
+        self.kitty_store().map_or(held, |store| held.min(store))
     }
 
     /// The bytes of the blank picture the terminal is asked to hold.
@@ -2162,6 +2174,19 @@ pub(super) fn render_px(
     }
 }
 
+/// The bytes kitty's terminal holds for a picture shown as `fit` says, in
+/// cells of `cell_px` (see [`KittyImage::stored_bytes_for`]).
+pub(super) fn kitty_bytes(
+    fit: ImageFit,
+    scalable: bool,
+    cell_px: (u16, u16),
+) -> u64 {
+    let drawn = render_px(fit, Some(Protocol::Kitty), scalable);
+    KittyImage::stored_bytes_for(
+        drawn, fit.shown, cell_px, fit.cols, fit.rows,
+    )
+}
+
 /// The picture of a picture document: its first block, when that is a
 /// picture (a page is one of many).
 pub(super) fn picture_block(doc: &dyn Document) -> Option<ImageBlock> {
@@ -3619,6 +3644,16 @@ impl App {
         {
             return;
         }
+        // A kitty picture the terminal can't hold is never sent: the zoom's
+        // gate doesn't see the window or the cells change.
+        let scalable = rows.image.source.scalable();
+        if protocol == Protocol::Kitty
+            && kitty_bytes(fit, scalable, self.images.cell_px)
+                > self.images.store_budget()
+        {
+            self.picture_failed(NO_ROOM.to_owned());
+            return;
+        }
         // Only kitty's images take ids.
         let count = match protocol {
             Protocol::Kitty => {
@@ -3638,8 +3673,7 @@ impl App {
             self.picture_failed("too large to show".to_owned());
             return;
         };
-        let target =
-            render_px(fit, Some(protocol), rows.image.source.scalable());
+        let target = render_px(fit, Some(protocol), scalable);
         let pixels = self.pixels_for(file, &rows.image, target);
         let st = &mut self.files[file].image;
         self.images.running = Some(Running {
