@@ -312,7 +312,7 @@ fn placed_stand_in(
     wanted: &DrawingWanted,
     fit: &ImageFit,
 ) -> Option<usize> {
-    if !one_kitty_image(fit.cols, fit.rows) {
+    if !one_kitty_image(fit.cols, fit.rows, wanted.cell_px) {
         return None;
     }
     let stands_in = |d: &BlockDrawing| {

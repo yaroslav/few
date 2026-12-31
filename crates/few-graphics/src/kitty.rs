@@ -6,8 +6,8 @@ use crate::diacritics::DIACRITICS;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use few_doc::{AnimationFrame, Loops, RgbaImage};
-use flate2::Compression;
 use flate2::write::ZlibEncoder;
+use flate2::{Compress, Compression, FlushCompress};
 use ratatui_core::style::Color;
 use std::fmt;
 use std::io::{self, Write};
@@ -23,6 +23,9 @@ const MAX_ID: u32 = 0xFF_FFFF;
 /// Rows and columns one image can address with placeholders; larger images
 /// are split into tiles of at most this many cells on a side.
 const TILE_CELLS: u16 = DIACRITICS.len() as u16;
+/// The most pixels an image may be wide or tall: kitty, Ghostty and the
+/// terminals built on them refuse a larger one.
+pub const MAX_SIDE_PX: u32 = 10_000;
 
 /// Why an image cannot be encoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,7 +100,7 @@ impl From<KittyError> for SendError {
 /// How a kitty image's pixels go to the terminal.
 pub enum Transfer<'a> {
     /// Through the terminal: zlib-compressed RGBA, in base64, in chunks
-    /// (`o=z`), nothing answered (`q=2`).
+    /// (`o=z`), its errors answered (`q=1`).
     Direct,
     /// From files the terminal reads and then deletes: `write` writes each
     /// tile's pixels to a new file and gives its path, as bytes. Each
@@ -258,7 +261,7 @@ fn transmit_pixels(
 ) -> Arc<[u8]> {
     let (width, height) = (xs.len(), ys.len());
     let keys = format!(
-        "a=T,U=1,f=32,s={width},v={height},o=z,i={id},c={cols},r={rows},q=2,"
+        "a=T,U=1,f=32,s={width},v={height},o=z,i={id},c={cols},r={rows},q=1,"
     );
     commands(&keys, "", &compressed(img, xs, ys))
 }
@@ -350,6 +353,63 @@ fn commands(first: &str, more: &str, compressed: &[u8]) -> Arc<[u8]> {
 fn put(buf: &mut [u8], at: &mut usize, bytes: &[u8]) {
     buf[*at..*at + bytes.len()].copy_from_slice(bytes);
     *at += bytes.len();
+}
+
+/// Asks whether the terminal holds an image of `size` (width, height)
+/// pixels: transmits one that large, all zeros, as image `id`, stored and
+/// not shown (`a=t`), answered either way (`q=0`). It is made without
+/// holding its pixels.
+pub fn kitty_store_query(id: u32, size: (u32, u32)) -> Vec<u8> {
+    let (width, height) = size;
+    let keys = format!("a=t,f=32,o=z,s={width},v={height},i={id},q=0,");
+    let bytes = u64::from(width) * u64::from(height) * 4;
+    commands(&keys, "", &zlib_zeros(bytes)).to_vec()
+}
+
+/// `len` zero bytes as zlib data, made from one short run of zeros
+/// compressed once and repeated.
+fn zlib_zeros(len: u64) -> Vec<u8> {
+    /// The zeros compressed once and repeated.
+    const PIECE: usize = 1_000_000;
+    let zeros = vec![0; PIECE.min(usize::try_from(len).unwrap_or(PIECE))];
+    let whole = len / PIECE as u64;
+    let rest = (len % PIECE as u64) as usize;
+    // The zlib header: deflate, a 32 KiB window, the default level.
+    let mut out = vec![0x78, 0x9c];
+    if whole > 0 {
+        let piece = deflated(&zeros);
+        for _ in 0..whole {
+            out.extend_from_slice(&piece);
+        }
+    }
+    if rest > 0 {
+        out.extend_from_slice(&deflated(&zeros[..rest]));
+    }
+    // An empty last block ends the deflate data.
+    out.extend_from_slice(&[0x03, 0x00]);
+    // The Adler-32 of zeros: its first sum stays 1, so its second counts
+    // the bytes, modulo 65,521.
+    let adler = ((len % 65_521) as u32) << 16 | 1;
+    out.extend_from_slice(&adler.to_be_bytes());
+    out
+}
+
+/// `bytes` as raw deflate blocks, none marked last, ending on a whole byte
+/// and referring to nothing before them, so they can follow any others.
+fn deflated(bytes: &[u8]) -> Vec<u8> {
+    let mut z = Compress::new(Compression::new(6), false);
+    let mut out = Vec::with_capacity(4096);
+    loop {
+        let read = z.total_in() as usize;
+        z.compress_vec(&bytes[read..], &mut out, FlushCompress::Full)
+            .expect("compressing into memory");
+        // Room left over says the flush is complete.
+        if z.total_in() as usize == bytes.len() && out.len() < out.capacity()
+        {
+            return out;
+        }
+        out.reserve(out.capacity());
+    }
 }
 
 /// Deletes the image with this id and frees its data.
@@ -452,15 +512,19 @@ struct Tile {
     ys: Range<usize>,
 }
 
-/// An image prepared for kitty: split into tiles of at most 297 by 297 cells
-/// (the most one id can address), each transmitted under its own id, with the
-/// placeholder cells to draw any cell of the whole image.
+/// An image prepared for kitty: split into tiles of at most
+/// [`KittyImage::tile_cells`] cells (297 by 297 at most, the most one id can
+/// address, and fewer where that many would pass [`MAX_SIDE_PX`]), each
+/// transmitted under its own id, with the placeholder cells to draw any
+/// cell of the whole image.
 pub struct KittyImage {
     first_id: u32,
     /// The size of the picture it was made from.
     own: (u32, u32),
     cols: u16,
     rows: u32,
+    /// The cells of a whole tile: columns and rows.
+    tile: (u16, u16),
     tiles_across: usize,
     /// Row-major: left to right, then top to bottom.
     tiles: Vec<Tile>,
@@ -541,6 +605,10 @@ impl KittyImage {
     /// in turn, in tile order; the first that can't be (or whose path is
     /// too long for one command) fails it with its error, and the files
     /// written before it are the caller's to delete.
+    ///
+    /// No tile is wider or taller than [`MAX_SIDE_PX`] as long as `img` is
+    /// no larger either way than `shown_px`: a tile holds its share of
+    /// `img`, at most as many pixels as its cells show.
     pub fn scaled_by(
         first_id: u32,
         img: &RgbaImage,
@@ -558,9 +626,10 @@ impl KittyImage {
         if shown_px.0 == 0 || shown_px.1 == 0 {
             return Err(KittyError::Empty.into());
         }
-        let size = u32::from(TILE_CELLS);
-        let across = u32::from(cols).div_ceil(size);
-        let down = rows.div_ceil(size);
+        let tile = Self::tile_cells(cell_px);
+        let (wide, tall) = (u32::from(tile.0), u32::from(tile.1));
+        let across = u32::from(cols).div_ceil(wide);
+        let down = rows.div_ceil(tall);
         let count = u64::from(across) * u64::from(down);
         if u64::from(first_id) + count - 1 > u64::from(MAX_ID) {
             return Err(KittyError::BadId.into());
@@ -569,8 +638,8 @@ impl KittyImage {
         let at_y = |n: u32| cell_edge(n, cell_px.1, shown_px.1, img.height);
         // Every tile must start on the picture: the last ones start
         // furthest along. Checked before any tile is written.
-        if at_x((across - 1) * size) >= img.width as usize
-            || at_y((down - 1) * size) >= img.height as usize
+        if at_x((across - 1) * wide) >= img.width as usize
+            || at_y((down - 1) * tall) >= img.height as usize
         {
             return Err(KittyError::TooSmall.into());
         }
@@ -583,9 +652,9 @@ impl KittyImage {
         });
         for tr in 0..down {
             for tc in 0..across {
-                let (c0, r0) = (tc * size, tr * size);
-                let c1 = (c0 + size).min(u32::from(cols));
-                let r1 = (r0 + size).min(rows);
+                let (c0, r0) = (tc * wide, tr * tall);
+                let c1 = (c0 + wide).min(u32::from(cols));
+                let r1 = (r0 + tall).min(rows);
                 // Transparent where the tile reaches past the image.
                 let xs = at_x(c0)..at_x(c1);
                 let ys = at_y(r0)..at_y(r1);
@@ -632,6 +701,7 @@ impl KittyImage {
             own: (img.width, img.height),
             cols,
             rows,
+            tile,
             tiles_across: across as usize,
             tiles,
             through_tmux: false,
@@ -646,9 +716,9 @@ impl KittyImage {
     /// [`KittyImage::play`]. A terminal without kitty's animations keeps
     /// showing the image; the command is quiet, so it says nothing back.
     ///
-    /// Fails with `Tiled` for an image of more than one tile (more than 297
-    /// cells a side), and `PixelLength` for a frame that is not the size
-    /// of the picture the image was made from.
+    /// Fails with `Tiled` for an image of more than one tile (more cells a
+    /// side than [`KittyImage::tile_cells`] gives), and `PixelLength` for a
+    /// frame that is not the size of the picture the image was made from.
     pub fn frame(
         &self,
         n: u32,
@@ -748,11 +818,52 @@ impl KittyImage {
         Some(self.passed_on(commands.into_bytes()).into())
     }
 
-    /// How many ids an image `cols` by `rows` cells large takes: one per
-    /// tile.
-    pub fn ids_for(cols: u16, rows: u32) -> u32 {
-        let size = u32::from(TILE_CELLS);
-        u32::from(cols).div_ceil(size).max(1) * rows.div_ceil(size).max(1)
+    /// The most cells a tile holds in cells of `cell_px` (width, height)
+    /// pixels, columns and rows: as many as one id can address, 297, or as
+    /// fit within [`MAX_SIDE_PX`] pixels, and one at least.
+    pub fn tile_cells(cell_px: (u16, u16)) -> (u16, u16) {
+        let side = |cell: u16| {
+            let fit = MAX_SIDE_PX / u32::from(cell.max(1));
+            fit.clamp(1, u32::from(TILE_CELLS)) as u16
+        };
+        (side(cell_px.0), side(cell_px.1))
+    }
+
+    /// How many ids an image `cols` by `rows` cells large, in cells of
+    /// `cell_px`, takes: one per tile.
+    pub fn ids_for(cols: u16, rows: u32, cell_px: (u16, u16)) -> u32 {
+        let (wide, tall) = Self::tile_cells(cell_px);
+        u32::from(cols).div_ceil(u32::from(wide)).max(1)
+            * rows.div_ceil(u32::from(tall)).max(1)
+    }
+
+    /// The bytes a terminal holds for the image of a picture `drawn`
+    /// pixels large, shown `shown` pixels large over `cols` by `rows` cells
+    /// of `cell_px`: four a pixel of all its tiles, their padding included.
+    /// 0 when `shown` is zero either way.
+    pub fn stored_bytes_for(
+        drawn: (u32, u32),
+        shown: (u32, u32),
+        cell_px: (u16, u16),
+        cols: u16,
+        rows: u32,
+    ) -> u64 {
+        if shown.0 == 0 || shown.1 == 0 {
+            return 0;
+        }
+        let width = cell_edge(u32::from(cols), cell_px.0, shown.0, drawn.0);
+        let height = cell_edge(rows, cell_px.1, shown.1, drawn.1);
+        (width as u64)
+            .saturating_mul(height as u64)
+            .saturating_mul(4)
+    }
+
+    /// The bytes a terminal holds for this image (see
+    /// [`KittyImage::stored_bytes_for`]).
+    pub fn stored_bytes(&self) -> u64 {
+        let held =
+            |tile: &Tile| tile.xs.len() as u64 * tile.ys.len() as u64 * 4;
+        self.tiles.iter().map(held).sum()
     }
 
     /// One transmission per tile, in row-major tile order (empty for an
@@ -825,12 +936,11 @@ impl KittyImage {
         if row >= self.rows || col >= self.cols {
             return ("", Color::Reset);
         }
-        let size = u32::from(TILE_CELLS);
-        let tile = &self.tiles[(row / size) as usize * self.tiles_across
-            + (col as u32 / size) as usize];
+        let (wide, tall) = (self.tile.0, u32::from(self.tile.1));
+        let tile = &self.tiles[(row / tall) as usize * self.tiles_across
+            + usize::from(col / wide)];
         (
-            tile.cells
-                .symbol((row % size) as u16, (u32::from(col) % size) as u16),
+            tile.cells.symbol((row % tall) as u16, col % wide),
             tile.cells.colour(),
         )
     }

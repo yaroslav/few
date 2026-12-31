@@ -825,7 +825,10 @@ impl App {
         ),
     ) {
         let count = match protocol {
-            Protocol::Kitty => KittyImage::ids_for(fit.cols, fit.rows),
+            Protocol::Kitty => {
+                let cell_px = self.images.cell_px();
+                KittyImage::ids_for(fit.cols, fit.rows, cell_px)
+            }
             Protocol::Iterm2 | Protocol::Sixel => 0,
         };
         let first_id = if count == 0 {

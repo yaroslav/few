@@ -14,9 +14,9 @@ pub use iterm2::{
 };
 pub use kitty::{
     KITTY_FILE_QUERY_ID, KittyCells, KittyError, KittyImage, KittyReply,
-    RawPixels, SendError, Transfer, is_placeholder, kitty_delete,
-    kitty_file_query, kitty_query, kitty_query_ok, kitty_reply,
-    kitty_transmit,
+    MAX_SIDE_PX, RawPixels, SendError, Transfer, is_placeholder,
+    kitty_delete, kitty_file_query, kitty_query, kitty_query_ok, kitty_reply,
+    kitty_store_query, kitty_transmit,
 };
 pub use sixel::{SixelError, SixelImage, sixel_image};
 pub use tmux::tmux_wrap;

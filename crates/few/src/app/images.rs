@@ -49,7 +49,7 @@
 //! size takes its place in one frame. A zoom back to the size shown, and a
 //! drawing that fails, keep it; a change of what it is shown as (the
 //! window, the cell size, the protocol) drops it. A still kitty picture of
-//! one image, at most 297 cells either way at the size asked too, is
+//! one image, one tile at the size asked too (see [`one_kitty_image`]), is
 //! placed anew at that size at once instead (its placements deleted, its
 //! pixels kept, a placement that large made: the terminal fits the pixels
 //! into it), the screen laid out at the size asked, when the terminal's
@@ -747,10 +747,15 @@ pub(super) fn place_kitty<'a>(
     }
 }
 
-/// Whether a kitty image `cols` by `rows` cells large is one image, which
-/// a placement made anew shows whole: at most 297 cells either way.
-pub(super) fn one_kitty_image(cols: u16, rows: u32) -> bool {
-    KittyImage::ids_for(cols, rows) == 1
+/// Whether a kitty image `cols` by `rows` cells of `cell_px` large is one
+/// image, which a placement made anew shows whole: one tile (see
+/// [`KittyImage::tile_cells`]).
+pub(super) fn one_kitty_image(
+    cols: u16,
+    rows: u32,
+    cell_px: (u16, u16),
+) -> bool {
+    KittyImage::ids_for(cols, rows, cell_px) == 1
 }
 
 /// Whether a kitty image drawn over `from` cells (columns, rows), showing
@@ -1230,7 +1235,7 @@ impl Wanted {
     /// [`lands_within_a_cell`]).
     fn lands(&self, to: &ImageFit) -> bool {
         let from = (self.cols, self.rows);
-        one_kitty_image(to.cols, to.rows)
+        one_kitty_image(to.cols, to.rows, self.cell_px)
             && lands_within_a_cell(from, self.shown, to, self.cell_px)
     }
 
@@ -1943,7 +1948,11 @@ impl DecodeJob {
     fn ids(&self) -> Range<u32> {
         self.first_id
             ..self.first_id
-                + KittyImage::ids_for(self.fit.cols, self.fit.rows)
+                + KittyImage::ids_for(
+                    self.fit.cols,
+                    self.fit.rows,
+                    self.cell_px,
+                )
     }
 }
 
@@ -2067,11 +2076,11 @@ enum FramesWanted {
     Never,
 }
 
-/// Whether a picture shown as `fit` through `protocol`, in a text area
-/// `text` (columns, rows) large, can play its frames (unless `animation`
-/// is off, `--no-animation`): kitty plays them in one image, so in a
-/// picture of one tile (297 cells a side at most); with iTerm2's protocol
-/// the terminal plays
+/// Whether a picture shown as `fit` through `protocol` in cells of
+/// `cell_px`, in a text area `text` (columns, rows) large, can play its
+/// frames (unless `animation` is off, `--no-animation`): kitty plays them
+/// in one image, so in a picture of one tile (see [`one_kitty_image`]);
+/// with iTerm2's protocol the terminal plays
 /// the file while all of the picture shows (see [`App::show_picture`]), so
 /// only in a text area as wide and as tall as the picture; sixel shows the
 /// first frame only.
@@ -2079,13 +2088,14 @@ fn frames_can_play(
     animation: bool,
     protocol: Protocol,
     fit: ImageFit,
+    cell_px: (u16, u16),
     (text_cols, text_rows): (u16, u16),
 ) -> FramesWanted {
     let shows_whole =
         fit.cols <= text_cols && fit.rows <= u32::from(text_rows);
     let plays = match protocol {
         _ if !animation => false,
-        Protocol::Kitty => KittyImage::ids_for(fit.cols, fit.rows) == 1,
+        Protocol::Kitty => one_kitty_image(fit.cols, fit.rows, cell_px),
         Protocol::Iterm2 if !shows_whole => return FramesWanted::NotNow,
         Protocol::Iterm2 => true,
         Protocol::Sixel => false,
@@ -3291,7 +3301,9 @@ impl App {
         {
             let wanted = if rows.image.source.can_move() {
                 let text = (text.width, text.height);
-                frames_can_play(self.opts.animation, protocol, fit, text)
+                let cell_px = self.images.cell_px;
+                let animation = self.opts.animation;
+                frames_can_play(animation, protocol, fit, cell_px, text)
             } else {
                 FramesWanted::Never
             };
@@ -3344,7 +3356,10 @@ impl App {
         }
         // Only kitty's images take ids.
         let count = match protocol {
-            Protocol::Kitty => KittyImage::ids_for(fit.cols, fit.rows),
+            Protocol::Kitty => {
+                let cell_px = self.images.cell_px;
+                KittyImage::ids_for(fit.cols, fit.rows, cell_px)
+            }
             Protocol::Iterm2 | Protocol::Sixel => 0,
         };
         let first_id = if count == 0 {

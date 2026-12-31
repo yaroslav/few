@@ -275,7 +275,7 @@ proptest! {
                         a.page_ids_sent().into_iter().flatten().collect();
                     prop_assert_eq!(&kept, &ids);
                     // Each page drawn is placed over the cells it is laid out
-                    // in (one image of a page at most 297 cells either way),
+                    // in (one image of a page a single tile),
                     // and each of its cells names a cell of that placement.
                     let o = a.layout_opts();
                     let fit = page_fit(
@@ -288,7 +288,9 @@ proptest! {
                     );
                     for id in drawn {
                         let over = held[&id];
-                        if KittyImage::ids_for(fit.cols, fit.rows) == 1 {
+                        let cell = o.cell_px;
+                        if KittyImage::ids_for(fit.cols, fit.rows, cell) == 1
+                        {
                             prop_assert_eq!(
                                 over,
                                 Some((fit.cols, fit.rows)),
