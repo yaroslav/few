@@ -245,11 +245,16 @@ gh-emoji = "1.0.9"
 yaml-rust2 = { version = "0.13.0", default-features = false }
 
 # SVG: no svgz (unpacked with limits in few-fmt-image); text with the system
-# fonts, loaded once and only for an SVG that has text; only embedded PNG,
-# JPEG, GIF and WebP.
-resvg = { version = "0.48.1", default-features = false, features = [
+# fonts, loaded once and only when text first needs one; only embedded PNG,
+# JPEG, GIF and WebP. few-fmt-image's drawing plan follows how 0.51 makes
+# its layers, pattern tiles and masks: audit it again on any upgrade.
+resvg = { version = "0.51.0", default-features = false, features = [
   "text", "system-fonts", "memmap-fonts", "raster-images",
 ] }
+# resvg's filters: few-fmt-image asks its plan how many images a filter
+# holds at once, and counts what its steps hold while they work. Pinned
+# with resvg, and audited again on any upgrade of either.
+filtra = "=0.1.1"
 
 [profile.release]
 opt-level = 3

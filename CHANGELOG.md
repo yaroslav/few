@@ -18,6 +18,8 @@
 
 - The article view of a very large or deeply nested web page takes less
   time and memory.
+- SVG pictures with blurs, shadows and other filters draw many times
+  faster, so they zoom in further.
 
 ### Fixed
 

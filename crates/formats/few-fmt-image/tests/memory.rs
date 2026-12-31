@@ -28,7 +28,8 @@ mod common;
 
 use common::moving::*;
 use common::svg::{
-    NESTED_WIDE, PATTERN_LAYERS, PATTERN_TILE, SHADOWED, many_layers,
+    NESTED_WIDE, PATTERN_LAYERS, PATTERN_TILE, SHADOWED, TURNED_WIDE,
+    many_layers,
 };
 use common::*;
 use few_doc::ImageSource;
@@ -528,6 +529,12 @@ fn a_picture_too_large_to_resize_smoothly_is_drawn_within_the_budget() {
     assert!(bottom[0] > 252 && bottom[2] < 3, "{bottom:?}");
 }
 
+/// A line of Chinese text.
+const CHINESE_TEXT: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
+                            width=\"200\" height=\"50\"><text x=\"10\" \
+                            y=\"35\" font-size=\"30\">\u{4F60}\u{597D}\
+                            \u{4E16}\u{754C}</text></svg>";
+
 /// The largest side of a square `fits` says yes to, below 16 385: it says
 /// yes up to some side and no past it.
 fn largest_square(fits: impl Fn(u32) -> bool) -> u32 {
@@ -547,19 +554,20 @@ fn largest_square(fits: impl Fn(u32) -> bool) -> u32 {
 fn svg_at_its_largest_holds_no_more_than_budget_and_asking_holds_nothing() {
     {
         // resvg draws a group that is see-through, filtered, clipped or
-        // masked on a layer of its own as large as its box (up to five times
-        // the drawing each way), a filter holds a buffer for each step's
-        // result, and a pattern is drawn on a tile of its size at the scale
-        // it is used at, with any layers inside it. The largest size an SVG
-        // allows is where all that, not the drawing alone, reaches the
-        // budget: far smaller than the 11 585 pixels a side a drawing alone
-        // may be.
+        // masked on a layer of its own as large as its box (a filtered one
+        // up to five times the drawing each way), a filter holds images of
+        // its region while its steps work, and a pattern is drawn on a tile
+        // of its size at the scale it is used at, with any layers inside
+        // it. The largest size an SVG allows is where all that, not the
+        // drawing alone, reaches the budget: far smaller than the 11 585
+        // pixels a side a drawing alone may be.
         let _measuring =
             MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
         let scratch = Scratch::new();
         for (name, svg) in [
             ("shadow", SHADOWED),
             ("nested groups", NESTED_WIDE),
+            ("a turned group", TURNED_WIDE),
             ("pattern tile", PATTERN_TILE),
             ("groups in a pattern", PATTERN_LAYERS),
         ] {
@@ -583,6 +591,28 @@ fn svg_at_its_largest_holds_no_more_than_budget_and_asking_holds_nothing() {
                 "{name}: held {held} at {largest}"
             );
         }
+    }
+
+    {
+        // Text is set in the system's fonts, and the parsed document keeps
+        // a copy of every font its text uses while it draws: Chinese text,
+        // whose font is tens of megabytes on many systems, counts it.
+        let _measuring =
+            MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+        let scratch = Scratch::new();
+        let path = scratch.file("a.svg", CHINESE_TEXT.as_bytes());
+        let image = SvgImage::open(&path)
+            .unwrap()
+            .with_hook(Duration::from_secs(600), || {});
+        // A first drawing reads the document and loads the fonts.
+        image.render((200, 200)).unwrap();
+        let largest = largest_square(|side| image.can_draw_at((side, side)));
+        let held = most_held_while(|| {
+            let drawn = image.render((largest, largest)).unwrap();
+            assert_eq!(drawn.width, largest);
+        });
+        eprintln!("text: held {held} at {largest}");
+        assert!(held <= DRAWING_BUDGET, "text: held {held} at {largest}");
     }
 
     {
