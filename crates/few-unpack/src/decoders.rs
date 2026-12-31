@@ -2,7 +2,6 @@
 
 use std::io::{self, BufRead, Read};
 use std::ops::RangeInclusive;
-use std::sync::Arc;
 
 use bzip2::bufread::BzDecoder;
 use flate2::bufread::GzDecoder;
@@ -12,7 +11,7 @@ use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 
 use crate::Compression;
 use crate::signature::{NEXT_LOOKED_AT, starts_another};
-use crate::unpacker::{Tracked, Watch};
+use crate::unpacker::Tracked;
 
 /// How much of the compressed source is read at a time.
 const SOURCE_BUFFER: usize = 64 * 1024;
@@ -28,7 +27,7 @@ type Source<R> = Buffered<Tracked<R>>;
 pub(crate) enum Decoder<R: Read> {
     Gzip(Box<Members<GzDecoder<Source<R>>>>),
     Bzip2(Box<Members<BzDecoder<Source<R>>>>),
-    Xz(Box<Members<XzReader<Filled<Source<R>>>>>),
+    Xz(Box<Members<XzReader<Source<R>>>>),
     Lzma(Box<LzmaReader<Source<R>>>),
     Zstd(Box<ZstdFrames<Source<R>>>),
     Lz4(Box<Lz4Frames<R>>),
@@ -39,7 +38,6 @@ impl<R: Read> Decoder<R> {
     pub(crate) fn new(
         kind: Compression,
         source: Tracked<R>,
-        watch: Arc<Watch>,
     ) -> io::Result<Decoder<R>> {
         let source = Buffered::new(source);
         Ok(match kind {
@@ -61,7 +59,7 @@ impl<R: Read> Decoder<R> {
                 Decoder::Zstd(Box::new(ZstdFrames::new(source)))
             }
             Compression::Lz4 => {
-                Decoder::Lz4(Box::new(Lz4Frames::new(source, watch)))
+                Decoder::Lz4(Box::new(Lz4Frames::new(source)))
             }
         })
     }
@@ -77,31 +75,6 @@ impl<R: Read> Read for Decoder<R> {
             Decoder::Zstd(decoder) => decoder.read(buf),
             Decoder::Lz4(decoder) => decoder.read(buf),
         }
-    }
-}
-
-/// Reads of at most this many bytes are filled whole by [`Filled`].
-const FILLED_READ: usize = 16;
-
-/// The source as the xz reader reads it: a read of a few bytes is filled
-/// whole unless the source ends first. The xz reader reads a block's padding
-/// (one to three bytes) with one read and takes a shorter one for damage,
-/// which a pipe or the buffer's edge may give.
-pub(crate) struct Filled<S>(S);
-
-impl<S: Read> Read for Filled<S> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.len() > FILLED_READ {
-            return self.0.read(buf);
-        }
-        let mut filled = 0;
-        while filled < buf.len() {
-            match self.0.read(&mut buf[filled..])? {
-                0 => break,
-                n => filled += n,
-            }
-        }
-        Ok(filled)
     }
 }
 
@@ -241,14 +214,14 @@ impl<S: Peek> Member for BzDecoder<S> {
 }
 
 /// One xz stream: what follows it is told here, as for the others.
-impl<S: Peek> Member for XzReader<Filled<S>> {
+impl<S: Peek> Member for XzReader<S> {
     type Source = S;
     const KIND: Compression = Compression::Xz;
     fn start(source: S) -> Self {
-        XzReader::new_mem_limit(Filled(source), false, DICTIONARY_LIMIT_KIB)
+        XzReader::new_mem_limit(source, false, DICTIONARY_LIMIT_KIB)
     }
     fn into_source(self) -> S {
-        self.into_inner().0
+        self.into_inner()
     }
 }
 
@@ -391,30 +364,23 @@ impl<S: Peek> Read for ZstdFrames<S> {
 }
 
 /// lz4 frames one after another, skippable frames passed over. lz4_flex reads
-/// a stream that ends at a block's end as a whole frame: the source's end in
-/// a frame (other than a legacy one) is told here.
+/// frame after frame by itself, but gives an error at a skippable one and
+/// takes whatever follows the last for another.
 pub(crate) struct Lz4Frames<R: Read> {
     decoder: lz4_flex::frame::FrameDecoder<Source<R>>,
-    watch: Arc<Watch>,
     place: Place,
-    /// Whether the frame is a legacy one, which ends where the bytes do.
-    legacy: bool,
 }
 
 /// A skippable frame's magic: its first byte, then the rest.
 const SKIPPABLE_FIRST: RangeInclusive<u8> = 0x50..=0x5F;
 const SKIPPABLE_REST: [u8; 3] = [0x2A, 0x4D, 0x18];
-/// The first byte of an lz4 legacy frame's magic.
-const LEGACY_FIRST: u8 = 0x02;
 
 impl<R: Read> Lz4Frames<R> {
-    fn new(source: Source<R>, watch: Arc<Watch>) -> Lz4Frames<R> {
+    fn new(source: Source<R>) -> Lz4Frames<R> {
         let decoder = lz4_flex::frame::FrameDecoder::new(source);
         Lz4Frames {
             decoder,
-            watch,
             place: Place::First,
-            legacy: false,
         }
     }
 }
@@ -450,7 +416,6 @@ impl<R: Read> Read for Lz4Frames<R> {
                         skip(source, u64::from(length))?;
                         self.place = Place::Between;
                     } else {
-                        self.legacy = first == LEGACY_FIRST;
                         self.place = Place::In;
                     }
                 }
@@ -459,14 +424,9 @@ impl<R: Read> Read for Lz4Frames<R> {
                     if n > 0 {
                         return Ok(n);
                     }
-                    if !self.watch.ended() {
-                        self.place = Place::Between;
-                    } else if self.legacy {
-                        self.place = Place::Over;
-                        return Ok(0);
-                    } else {
-                        return Err(io::ErrorKind::UnexpectedEof.into());
-                    }
+                    // Its end mark, or where a legacy frame's bytes end; a
+                    // frame cut short is an error.
+                    self.place = Place::Between;
                 }
             }
         }

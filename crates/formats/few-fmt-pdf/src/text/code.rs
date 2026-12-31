@@ -227,7 +227,7 @@ fn fitted(width: f32, starts: &[f32]) -> f32 {
             let columns = columns(start, width);
             (1.0..=NEAR_COLUMNS)
                 .contains(&columns)
-                .then(|| start / columns)
+                .then_some(start / columns)
         })
         .collect();
     let Some(near) = median(&mut near) else {

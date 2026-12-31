@@ -45,7 +45,7 @@ unicode-width.workspace = true
 # allocation-heavy paths (layout, search, highlighting); the static musl
 # builds take mimalloc instead. Every other build keeps its system allocator.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 
 [features]
 # HEIC pictures (iPhone photos) on every system but macOS, whose own decoder
@@ -67,7 +67,7 @@ encoding_rs.workspace = true
 # encoder.
 bzip2.workspace = true
 flate2.workspace = true
-lz4_flex = { workspace = true, features = ["safe-encode"] }
+lz4_flex.workspace = true
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 ruzstd.workspace = true
 png.workspace = true

@@ -14,6 +14,11 @@
 - Installing with mise, from the Releases page:
   `mise use -g github:yaroslav/few`.
 
+### Changed
+
+- The article view of a very large or deeply nested web page takes less
+  time and memory.
+
 ### Fixed
 
 - Zooming far into a picture or a document's pages in kitty, Ghostty and

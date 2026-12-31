@@ -14,7 +14,7 @@ ratatui-widgets = "0.3.2"
 tachyonfx = "0.25.2"
 rustix = "1.1.5"
 libloading = "0.9.0"
-nix = { version = "0.31.3", default-features = false }
+nix = { version = "0.32.0", default-features = false }
 signal-hook = "0.4.5"
 crossbeam-channel = "0.5.17"
 memchr = "2.8.3"
@@ -64,7 +64,7 @@ bzip2 = "0.6.1"
 # unsafe code on (it bought nothing measured), is not asked for here, but
 # sevenz-rust2 turns it on, so the whole build has it: few-unpack's xz and
 # lzma run its unsafe range decoder too.
-lzma-rust2 = { version = "0.23.0", default-features = false, features = [
+lzma-rust2 = { version = "0.27.0", default-features = false, features = [
   "std", "xz",
 ] }
 # Comic books packed as 7z (CB7), read only: without its default features, so
@@ -72,12 +72,13 @@ lzma-rust2 = { version = "0.23.0", default-features = false, features = [
 # flate2 (zlib-rs) and bzip2 (libbz2-rs-sys) already in the build (no AES,
 # PPMd, zstd, brotli or lz4, no writing). It turns on lzma-rust2's
 # `optimization` for every crate in the build (see above). few-fmt-book
-# reads the start and the headers itself before the crate does (an encoded
-# header the crate would decode to any size it declares, counts it would
-# allocate for) and decodes with one thread (its multithreaded LZMA2 reader
-# held a whole stream). Pinned: that check mirrors 0.24.1's reading; audit
-# again on any upgrade.
-sevenz-rust2 = { version = "=0.24.1", default-features = false, features = [
+# reads the start and the headers itself before the crate does (few reads it
+# without a memory limit, so it would decode an encoded header to any size
+# it declares and allocate for as many files as the header's length allows)
+# and decodes with one thread (its multithreaded LZMA2 reader held a whole
+# stream). Pinned: that check mirrors 0.30.0's reading; audit again on any
+# upgrade.
+sevenz-rust2 = { version = "=0.30.0", default-features = false, features = [
   "deflate", "bzip2",
 ] }
 # Comic books packed as tar (CBT), read in raw mode: few reads long names
@@ -88,9 +89,9 @@ tar = { version = "0.4.46", default-features = false }
 alphanumeric-sort = "1.5.8"
 # zstd, with its default `hash`, so a frame's checksum can be checked.
 ruzstd = "0.9.1"
-# lz4 frames, decoded without unsafe code.
-lz4_flex = { version = "0.14.0", default-features = false, features = [
-  "frame", "safe-decode", "checked-decode",
+# lz4 frames; the crate forbids unsafe code.
+lz4_flex = { version = "1.0.1", default-features = false, features = [
+  "frame",
 ] }
 base64 = "0.23.1"
 image = { version = "0.25.10", default-features = false, features = [
@@ -170,10 +171,11 @@ hayro-jbig2 = { version = "=0.3.1", default-features = false, features = [
 ] }
 # The keys hayro-interpret gives a Type 3 font's glyphs (SipHash-1-3 of the
 # font's key and the glyph's number), worked out to tell which font a Type 3
-# glyph is set in. The version hayro-interpret 0.8.0 uses; pinned with it.
-# Audit on any hayro upgrade: a hayro that keys its glyphs otherwise turns
-# Type 3 text plain (few-fmt-pdf's tests/fonts.rs fails then).
-siphasher = "=1.0.4"
+# glyph is set in. It must hash as hayro-interpret 0.8.0's own does (that asks
+# for any 1.x; 1.0.6 hashes as 1.0.4 did). Pinned; audit on any upgrade of it
+# or of hayro: a hayro that keys its glyphs otherwise turns Type 3 text plain
+# (few-fmt-pdf's tests/fonts.rs fails then).
+siphasher = "=1.0.6"
 
 # DjVu: pure Rust, written from the DjVu v3 specification; default features
 # only (no rayon: a page draws on few's own drawing thread). Pinned:
@@ -225,10 +227,9 @@ encoding_rs = "0.8.42"
 # input's first bytes. Without features: its one feature brings rayon.
 chardetng = { version = "1.0.0", default-features = false }
 # A page's article alone (the article view): Mozilla Readability's way, MIT.
-# It brings dom_query and a second html5ever (0.39) beside few's own; it
-# parses the page again into a DOM of its own, so pages past 16 MiB get no
-# article view.
-dom_smoothie = "0.18.2"
+# It brings dom_query (on few's own html5ever); it parses the page again into
+# a DOM of its own, so pages past 16 MiB get no article view.
+dom_smoothie = "0.20.0"
 
 # Markdown: GitHub's flavour parsed into events with their source ranges.
 # few writes the HTML itself, so neither its own HTML writer nor its
