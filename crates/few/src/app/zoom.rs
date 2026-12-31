@@ -20,7 +20,8 @@
 //! cover, or the pages that can show at once would need more than it holds.
 //! Until it is asked, it is taken to hold the least such a terminal does;
 //! the first step past that asks it, once, whether it holds more, and waits
-//! for its answer.
+//! for its answer (as does the first drawing that needs more, a size a
+//! picture or the pages open at included).
 
 use std::sync::Arc;
 
@@ -480,8 +481,7 @@ impl App {
                                 && ladder.drawable(next, up)
                                 && self.ask_the_store(
                                     ladder.stored(next),
-                                    step,
-                                    count,
+                                    Some((step, count)),
                                 )
                             {
                                 return;

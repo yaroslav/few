@@ -180,7 +180,7 @@ impl App {
         let protocol = drawing.protocol();
         let cell_px = self.images.cell_px();
         let budget = self.images.plan_budget();
-        let store = self.images.kitty_store();
+        let room = self.images.kitty_room();
         let files = (self.images.files.as_ref())
             .is_some_and(|f| f.sending() == Sending::Files);
         let travel = self.travel;
@@ -240,14 +240,17 @@ impl App {
             _ => [None, None],
         };
         drawings.plan(rows, opts, around, &**doc, protocol, budget);
+        // A picture the terminal may have room for, asked, waits for its
+        // answer.
+        let mut needs = None;
         if let Some(protocol) = protocol {
             let deletes = &mut self.images.deletes;
-            drawings.use_planned(
+            needs = drawings.use_planned(
                 protocol,
                 cell_px,
                 |_| None,
                 |_| 0,
-                store,
+                room,
                 deletes,
             );
         }
@@ -329,6 +332,11 @@ impl App {
             }
             Outcome::Pending | Outcome::Ready { .. } => true,
         });
+        // Pictures the terminal may have room for: it is asked, once, and
+        // they wait, blank, for its answer.
+        if let Some(needs) = needs {
+            self.ask_the_store(needs, None);
+        }
         if reshown {
             self.pictures_reshown();
             return;

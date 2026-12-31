@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use ratatui_core::style::Color;
 
 use super::anim::{fake_clock, now, tick};
-use super::images::{refusal, shown_with};
+use super::images::{refusal, reply, shown_with};
 use super::*;
 use crate::test_image::{TestImage, pages_view};
 
@@ -515,4 +515,80 @@ fn a_screen_of_drawn_pages_past_the_store_drops_one_never_holding_more() {
         "[page 4 — the terminal has no room …"
     );
     assert_eq!(ids_drawn(&f).len(), 3);
+}
+
+/// The terminal's answer about kitty image `id`: `OK`, or why not.
+fn answer(id: u32, said: &str) -> AppEvent {
+    reply(Reply::KittyGraphics(format!("i={id};{said}").into_bytes()))
+}
+
+/// The id of the one blank picture the terminal was asked to hold since it
+/// was last looked at, 600×300 px.
+fn store_asked(a: &mut App) -> u32 {
+    let asked = a.take_probe().expect("the terminal is asked");
+    let asked = String::from_utf8_lossy(&asked);
+    let commands: Vec<&str> = asked.split("\x1b_G").skip(1).collect();
+    let [command] = commands[..] else {
+        panic!("{asked:?}");
+    };
+    let size = (key(command, "a"), key(command, "s"), key(command, "v"));
+    assert_eq!(size, (Some("t"), Some("600"), Some("300")), "{command}");
+    key(command, "i").unwrap().parse().unwrap()
+}
+
+#[test]
+fn kitty_pages_past_what_the_terminal_holds_ask_it_and_wait_blank() {
+    // Each page is drawn 360×90 px and stored padded to its 36×5 cells of
+    // 10×20 px, 360×100 px: 144,000 bytes. Pages 1 to 4 show, 576,000
+    // bytes. The terminal is asked with a blank picture 600×300 px large,
+    // 720,000 bytes.
+    const PAGE: u64 = 144_000;
+    let opened = |small: u64| {
+        let stack = pages(8);
+        let mut a = showing(&stack, Some(Protocol::Kitty));
+        a.set_store(small, (600, 300));
+        fake_clock(&mut a);
+        (a, stack)
+    };
+    let page_4 = |a: &mut App| row_text(&frame(a), 22).trim().to_owned();
+    let no_room = "[page 4 — the terminal has no room …";
+
+    // Held whole: nothing is asked.
+    let (mut a, stack) = opened(4 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4]);
+    assert_eq!(a.take_probe(), None);
+
+    // Room for three until it is asked: it is asked at once, and page 4
+    // waits, blank, saying nothing. It holds that much: page 4 is drawn.
+    let (mut a, stack) = opened(3 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let test = store_asked(&mut a);
+    assert_eq!(page_4(&mut a), "");
+    assert_eq!(stack[3].renders(), 0);
+    assert_eq!(a.message(), None);
+    // Page 5 follows, ahead: five pages are within the 720,000.
+    feed(&mut a, [answer(test, "OK")]);
+    assert_eq!(draw_all(&mut a, &stack), [4, 5]);
+    assert_eq!(ids_drawn(&frame(&mut a)).len(), 4);
+    assert_eq!(a.take_probe(), None);
+
+    // It doesn't: page 4 says so in its place.
+    let (mut a, stack) = opened(3 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let test = store_asked(&mut a);
+    feed(&mut a, [answer(test, "ENOMEM: out of memory")]);
+    assert_eq!(draw_all(&mut a, &stack), []);
+    assert_eq!(page_4(&mut a), no_room);
+    assert_eq!(ids_drawn(&frame(&mut a)).len(), 3);
+
+    // No answer in time: the same; a yes that comes later draws it.
+    let (mut a, stack) = opened(3 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let test = store_asked(&mut a);
+    tick(&mut a, now() + Duration::from_millis(2_000));
+    assert_eq!(draw_all(&mut a, &stack), []);
+    assert_eq!(page_4(&mut a), no_room);
+    feed(&mut a, [answer(test, "OK")]);
+    assert_eq!(draw_all(&mut a, &stack), [4, 5]);
+    assert_eq!(ids_drawn(&frame(&mut a)).len(), 4);
 }

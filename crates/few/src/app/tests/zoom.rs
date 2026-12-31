@@ -14,9 +14,11 @@ use super::super::DisplayScale;
 use super::super::images::SMALL_STORE;
 use super::anim::fake_clock;
 use super::files::{Dir, confirmed, files_in};
-use super::images::{Step, graphics, reply, shown_with, take};
+use super::images::{Step, blank_rows, graphics, reply, shown_with, take};
+use super::pdf::open_path;
 use super::stdin::plain_opts;
-use super::*;
+use super::{books, images, pdf, *};
+use crate::app::Graphics;
 use crate::picture_files::Sending;
 use crate::test_image::{TestImage, image_view};
 
@@ -396,6 +398,12 @@ proptest! {
 /// pictures, and it is asked with a blank picture 500×600 px large,
 /// 1,200,000 bytes. Nothing is drawn yet.
 fn holding_little(names: &[&str]) -> App {
+    holding(names, 500_000)
+}
+
+/// As [`holding_little`], the terminal taken to hold `small` bytes of
+/// pictures until it is asked.
+fn holding(names: &[&str], small: u64) -> App {
     let views = names
         .iter()
         .map(|name| {
@@ -404,7 +412,7 @@ fn holding_little(names: &[&str]) -> App {
         .collect();
     let app = App::new(views, opts_in(Preset::Default), (40, 10));
     let mut a = shown_with(Some(Protocol::Kitty), app);
-    a.set_store(500_000, (500, 600));
+    a.set_store(small, (500, 600));
     fake_clock(&mut a);
     a
 }
@@ -687,6 +695,17 @@ fn the_store_question_is_no_file_failure_and_its_id_is_no_pictures() {
         .collect();
     assert_eq!(deleted.len(), 1);
     assert!(deleted[0].starts_with(b"\x1bPtmux;"));
+
+    // Quitting, or handing the terminal to the shell, while it is asked:
+    // the blank picture goes with the pictures sent.
+    for keep_shown in [false, true] {
+        let mut a = holding_little(&["pic.svg"]);
+        let (test, _) = past_the_room(&mut a);
+        let cleanup = a.take_image_cleanup(keep_shown);
+        let deletion = format!("a=d,d=I,i={test},");
+        let cleanup = String::from_utf8_lossy(&cleanup);
+        assert!(cleanup.contains(&deletion), "{keep_shown}: {cleanup:?}");
+    }
 }
 
 #[test]
@@ -728,4 +747,95 @@ fn a_zoom_kept_past_the_store_after_a_resize_says_so_in_place() {
     press(&mut a, "-");
     drawn(&mut a);
     assert!(!placed(&frame(&mut a)).is_empty());
+}
+
+/// The one blank picture the terminal was asked to hold while frames were
+/// drawn.
+fn asked_once(told: &Told) -> u32 {
+    let [test] = told.questions()[..] else {
+        panic!("{:?} {:?}", told.graphics, told.asked);
+    };
+    test
+}
+
+#[test]
+fn a_picture_past_what_the_terminal_holds_at_its_size_asks_and_waits() {
+    // 300×100 px at its size, over 30×5 cells of 10×20 px: 120,000 bytes,
+    // past the 100,000 the terminal is taken to hold, within the 1,200,000
+    // of the blank picture it is asked with.
+    let opened = || holding(&["pic.svg"], 100_000);
+    // Cut at the window's 40 columns.
+    let no_room = "[image: pic.svg — the terminal has no r…";
+    let said = "Can't show pic.svg: the terminal has no room for it";
+
+    // Asked at once, with no key; meanwhile its place is blank, and
+    // nothing is said.
+    let mut a = opened();
+    let told = drawn(&mut a);
+    let test = asked_once(&told);
+    assert_eq!(told.sent(), []);
+    assert!(told.shown.is_empty());
+    assert!(blank_rows(&frame(&mut a)));
+    assert_eq!(a.message(), None);
+    // It holds that much: the picture is drawn, and the blank picture goes.
+    feed(&mut a, [says(test, "OK")]);
+    let told = drawn(&mut a);
+    assert_eq!(told.sent().len(), 1, "{:?}", told.graphics);
+    assert_eq!(told.shown.len(), 1);
+    assert!(told.deleted().contains(&test));
+    assert_eq!(a.message(), None);
+
+    // It doesn't: its place says so, and so does the status line.
+    let mut a = opened();
+    let test = asked_once(&drawn(&mut a));
+    feed(&mut a, [says(test, "ENOMEM: out of memory")]);
+    let told = drawn(&mut a);
+    assert_eq!(told.sent(), []);
+    assert_eq!(told.deleted(), [test]);
+    assert!(images::says(&frame(&mut a), no_room));
+    assert_eq!(a.message(), Some(said));
+
+    // No answer in time: the same; a yes that comes later draws it after
+    // all, asking nothing more.
+    let mut a = opened();
+    let test = asked_once(&drawn(&mut a));
+    take(&mut a, vec![Step::After(2_000)]);
+    let told = drawn(&mut a);
+    assert_eq!(told.sent(), []);
+    assert!(images::says(&frame(&mut a), no_room));
+    assert_eq!(a.message(), Some(said));
+    feed(&mut a, [says(test, "OK")]);
+    let told = drawn(&mut a);
+    assert_eq!(told.sent().len(), 1, "{:?}", told.graphics);
+    assert_eq!(told.shown.len(), 1);
+    assert_eq!(told.questions(), []);
+}
+
+#[test]
+fn a_zoom_waiting_for_the_answer_stays_put_once_the_cover_is_gone() {
+    // The cover of a book, 80×120 px, in cells of 1×2 px: at its fit 46 px
+    // tall (23 rows), as wide as keeps its shape, 31 px, over 31×23 cells,
+    // drawn that size: 5,704 bytes, within the 8,000 the terminal is taken
+    // to hold. At 50%, 40×60 px over 40×30 cells, 9,600 bytes: `+` asks.
+    let view = open_path(&books::fixture("small3.epub"));
+    let mut a =
+        pdf::app_of(view, (80, 24), Graphics::Known(Some(Protocol::Kitty)));
+    a.set_cell_px(Some((1, 2)));
+    a.set_display_scale(DisplayScale::Known(Some(1)));
+    a.set_store(8_000, (500, 600));
+    fake_clock(&mut a);
+    let told = drawn(&mut a);
+    assert_eq!(told.questions(), []);
+    assert!(!told.shown.is_empty(), "the cover shows");
+    press(&mut a, "+");
+    let test = asked_once(&drawn(&mut a));
+    // The cover scrolled away meanwhile: the answer zooms nothing.
+    books::read_parts(&mut a, 1..3);
+    press(&mut a, "40j");
+    assert!(drawn(&mut a).shown.is_empty(), "the cover still shows");
+    feed(&mut a, [says(test, "OK")]);
+    assert_eq!(a.file().image.zoom(), ImageZoom::Fit);
+    assert_eq!(a.message(), None);
+    drawn(&mut a);
+    assert_eq!(a.file().image.zoom(), ImageZoom::Fit);
 }

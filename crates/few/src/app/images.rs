@@ -226,6 +226,17 @@ enum Store {
     Known { bytes: u64, late: Option<u32> },
 }
 
+/// What a terminal drawing kitty's pictures holds of them together, and
+/// what it may hold once it answers the question about them (as much, once
+/// it has).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Room {
+    /// The bytes it holds.
+    pub(super) holds: u64,
+    /// The bytes it may hold, asked.
+    pub(super) may_hold: u64,
+}
+
 /// The answer a terminal gives last to a question few asked it: the
 /// terminal answers in order, so once it comes, nothing more is owed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -504,6 +515,28 @@ impl Images {
     /// protocol.
     pub(super) fn kitty_store(&self) -> Option<u64> {
         (self.drawing() == Drawing::Kitty).then(|| self.store_budget())
+    }
+
+    /// The most bytes of kitty's pictures the terminal may hold together
+    /// once it answers the question about them: as many as the blank
+    /// picture it is asked with, while it is not asked or its answer is
+    /// awaited; what it holds, once known.
+    fn store_may_hold(&self) -> u64 {
+        match self.store {
+            Store::Known { bytes, .. } => bytes,
+            Store::Unasked | Store::Asking { .. } => {
+                self.store_query_bytes().max(self.small_store)
+            }
+        }
+    }
+
+    /// What the terminal holds of kitty's pictures, and what it may hold
+    /// once asked, while it draws them; `None` under any other protocol.
+    pub(super) fn kitty_room(&self) -> Option<Room> {
+        (self.drawing() == Drawing::Kitty).then(|| Room {
+            holds: self.store_budget(),
+            may_hold: self.store_may_hold(),
+        })
     }
 
     /// The most the drawings of a view's blocks may hold while blocks ahead
@@ -1250,6 +1283,20 @@ impl FileImage {
         }
         self.place_back = None;
         self.cancel.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A picture that failed for want of room in kitty's terminal is wanted
+    /// again, under a new generation: the terminal holds more now. One
+    /// placed anew at the zoom asked is drawn at it again.
+    fn wanted_with_room(&mut self) {
+        if !matches!(&self.outcome, Outcome::Failed(why) if why == NO_ROOM) {
+            return;
+        }
+        self.outcome = Outcome::Pending;
+        self.next_generation();
+        if let Some(kept) = &mut self.kept {
+            kept.failed = false;
+        }
     }
 
     /// What was made of its image goes: a picture prepared (and its frames)
@@ -2370,22 +2417,31 @@ impl App {
         }
     }
 
-    /// A zoom key, `step` taken `count` times, reached a size whose kitty
-    /// image takes `bytes`, more than the terminal is known to hold: when
-    /// it was never asked and the blank picture is no smaller, it is asked
-    /// now, once, by having it hold that picture (`a=t`, so it never shows,
-    /// answered whatever it says), and the key waits for its answer. Says
-    /// whether it waits. With no id free for the blank picture, the
-    /// terminal is taken to hold the small store, and nothing is asked.
+    /// Something to be drawn needs `bytes` of kitty's pictures held, more
+    /// than the terminal is known to hold: a zoom key, `waiting`, reached a
+    /// size that large, or a picture or a block's drawing is that large (or
+    /// is, beside those shown with it). When the terminal was never asked
+    /// and the blank picture is no smaller, it is asked now, once, by
+    /// having it hold that picture (`a=t`, so it never shows, answered
+    /// whatever it says), and the zoom key waits for its answer, as does
+    /// the drawing (see [`App::store_answered`]). Says whether the answer
+    /// is awaited: asked now, or before, for a drawing (a zoom key asked
+    /// meanwhile waits in place, see [`App::zoom_waits`]). With no id free
+    /// for the blank picture, the terminal is taken to hold the small
+    /// store, and nothing is asked.
     pub(super) fn ask_the_store(
         &mut self,
         bytes: u64,
-        step: ZoomStep,
-        count: Option<u64>,
+        waiting: Option<(ZoomStep, Option<u64>)>,
     ) -> bool {
         let im = &self.images;
-        if im.store != Store::Unasked || bytes > im.store_query_bytes() {
+        if bytes > im.store_query_bytes() {
             return false;
+        }
+        match im.store {
+            Store::Unasked => {}
+            Store::Asking { .. } => return waiting.is_none(),
+            Store::Known { .. } => return false,
         }
         let in_use = self.ids_in_use();
         let until = self.anim.now() + STORE_WAIT;
@@ -2405,7 +2461,7 @@ impl App {
             until,
             test,
             file,
-            waiting: Some((step, count)),
+            waiting,
         };
         true
     }
@@ -2692,12 +2748,16 @@ impl App {
     /// What the terminal answered about the blank picture `test`: that it
     /// holds it (`Some(true)`), not (`Some(false)`), or nothing in time
     /// (`None`). Holding it, it holds that much; and as it may have dropped
-    /// what few sent before to make room, what shows is sent again. Else it
-    /// holds the small store. Answered in time or not, the blank picture
-    /// leaves the terminal with the next frame, and the zoom key waiting
-    /// for the answer goes on, from the zoom asked, while its file shows.
-    /// A yes that comes later raises what it holds all the same, and what
-    /// shows is sent again; the zoom given up on stays so.
+    /// what few sent before to make room, what shows is sent again, and a
+    /// picture that had no room is tried again. Else it holds the small
+    /// store. Answered in time or not, the blank picture leaves the
+    /// terminal with the next frame; the drawings waiting for the answer
+    /// are drawn, or say they have no room, from the next frame on; and
+    /// the zoom key waiting for it goes on, from the zoom asked, while its
+    /// file shows and the keys still zoom there (a book's cover may have
+    /// been scrolled away meanwhile). A yes that comes later raises what
+    /// it holds all the same, sends again what shows and tries again what
+    /// had no room; the zoom given up on stays so.
     fn store_answered(&mut self, test: u32, holds: Option<bool>) {
         let im = &mut self.images;
         let held = im.store_query_bytes().max(im.small_store);
@@ -2727,9 +2787,12 @@ impl App {
         };
         if holds == Some(true) {
             self.resend_image();
+            self.files[self.current].image.wanted_with_room();
         }
         self.dirty = true;
-        if let Some((step, count)) = waiting {
+        if let Some((step, count)) = waiting
+            && self.picture_keys()
+        {
             self.zoom(step, count);
         }
     }
@@ -3802,14 +3865,18 @@ impl App {
             return;
         }
         // A kitty picture the terminal can't hold is never sent: the zoom's
-        // gate doesn't see the window or the cells change.
+        // gate doesn't see the window or the cells change, and the size it
+        // opens at passes no gate. One the terminal may hold, asked, waits
+        // for its answer, blank.
         let scalable = rows.image.source.scalable();
-        if protocol == Protocol::Kitty
-            && kitty_bytes(fit, scalable, self.images.cell_px)
-                > self.images.store_budget()
-        {
-            self.picture_failed(NO_ROOM.to_owned());
-            return;
+        if protocol == Protocol::Kitty {
+            let bytes = kitty_bytes(fit, scalable, self.images.cell_px);
+            if bytes > self.images.store_budget() {
+                if !self.ask_the_store(bytes, None) {
+                    self.picture_failed(NO_ROOM.to_owned());
+                }
+                return;
+            }
         }
         // Only kitty's images take ids.
         let count = match protocol {
