@@ -161,7 +161,10 @@ hayro-jpeg2000 = { version = "=0.4.1", default-features = false }
 # run lengths), on what each picture, pattern tile and soft mask holds while a
 # page draws (few counts it before drawing), and on its glyph transforms and
 # decryption errors. Audit the reading, the drawing and the memory counts on
-# any upgrade.
+# any upgrade. 0.10 has no key telling a glyph's font any more (an outline
+# glyph's `font_cache_key` is gone, a Type 3 glyph's key mixes in its clip
+# and paint), which the text's bold, italic and fixed-width looks need: it
+# stays at 0.8 until one comes back.
 hayro = "=0.8.0"
 # A JBIG2 picture's size, read as hayro-syntax reads it (its page information,
 # or its stripes' ends), before hayro decodes it. The version hayro-syntax
