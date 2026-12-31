@@ -1,17 +1,23 @@
 //! Zooming a picture: `+` and `-` step along a browser's ladder from the
 //! size it opens at, `0` goes back to it, within what the picture can be
-//! drawn at and never below one cell; each file keeps its zoom, a resize
-//! keeps a percentage, and a reload keeps it for a picture of the same
-//! size.
+//! drawn at, what a kitty terminal has room for, and never below one cell;
+//! each file keeps its zoom, a resize keeps a percentage, and a reload
+//! keeps it for a picture of the same size.
+
+use std::collections::BTreeSet;
 
 use few_doc::{ImageZoom, zoomed_fit};
 use few_graphics::{KittyCells, Protocol};
 use proptest::prelude::*;
 
 use super::super::DisplayScale;
-use super::images::{graphics, shown_with};
+use super::super::images::SMALL_STORE;
+use super::anim::fake_clock;
+use super::files::{Dir, confirmed, files_in};
+use super::images::{Step, graphics, reply, shown_with, take};
 use super::stdin::plain_opts;
 use super::*;
+use crate::picture_files::Sending;
 use crate::test_image::{TestImage, image_view};
 
 /// Options without the scrollbar, so a picture fits the whole width.
@@ -321,6 +327,10 @@ proptest! {
             App::new(vec![view], opts, (cols, 12)),
         );
         a.set_display_scale(DisplayScale::Known(Some(scale)));
+        // The terminal is never asked what it holds, as no step past what
+        // it is taken to hold fits a question of four bytes: steps up stop
+        // there as at the picture's other limits.
+        a.set_store(SMALL_STORE, (1, 1));
         let from_fit = walk(&mut a, "+", size);
         let down = walk(&mut a, "-", size);
         let up = walk(&mut a, "+", size);
@@ -375,4 +385,306 @@ proptest! {
         press(&mut a, "0");
         prop_assert_eq!(zoom_of(&a), ImageZoom::Fit);
     }
+}
+
+// ---- what a kitty terminal has room for ----
+
+/// `names`, each a 300×100 px picture drawn from its vectors, as an SVG
+/// is, so at the size it shows; in a kitty terminal 40×10 with 10×20 px
+/// cells at a scale of 1, where each opens at its size; on the fake clock.
+/// Until it is asked, the terminal is taken to hold 500,000 bytes of
+/// pictures, and it is asked with a blank picture 500×600 px large,
+/// 1,200,000 bytes. Nothing is drawn yet.
+fn holding_little(names: &[&str]) -> App {
+    let views = names
+        .iter()
+        .map(|name| {
+            image_view(name, TestImage::drawn_from_vectors((300, 100)))
+        })
+        .collect();
+    let app = App::new(views, opts_in(Preset::Default), (40, 10));
+    let mut a = shown_with(Some(Protocol::Kitty), app);
+    a.set_store(500_000, (500, 600));
+    fake_clock(&mut a);
+    a
+}
+
+/// What the terminal was told while frames were drawn: the keys of each
+/// kitty command in the frames' graphics, and in what was asked of it
+/// after them, in order; and the images whose cells the last frame shows.
+struct Told {
+    graphics: Vec<String>,
+    asked: Vec<String>,
+    shown: BTreeSet<u32>,
+}
+
+/// Draws frames, running the drawing each asks for, until one asks for
+/// none.
+fn drawn(a: &mut App) -> Told {
+    let mut told = Told {
+        graphics: Vec::new(),
+        asked: Vec::new(),
+        shown: BTreeSet::new(),
+    };
+    loop {
+        let f = frame(a);
+        for g in graphics(&f) {
+            told.graphics.extend(keys_of(g));
+        }
+        if let Some(question) = a.take_probe() {
+            told.asked.extend(keys_of(&question));
+        }
+        told.shown = shown_ids(&f);
+        let Some(job) = a.take_decode() else {
+            return told;
+        };
+        feed(a, [job.run()]);
+    }
+}
+
+/// The keys of each kitty command in `bytes`, passed on through tmux or
+/// not.
+fn keys_of(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    text.split("\x1b_G")
+        .skip(1)
+        .map(|command| command.split([';', '\x1b']).next().unwrap().into())
+        .collect()
+}
+
+/// The value of key `name` among a command's `keys`.
+fn key<'a>(keys: &'a str, name: &str) -> Option<&'a str> {
+    keys.split(',')
+        .find_map(|k| k.strip_prefix(name)?.strip_prefix('='))
+}
+
+/// The id a command's `keys` name.
+fn id_in(keys: &str) -> u32 {
+    key(keys, "i").expect(keys).parse().unwrap()
+}
+
+/// The ids of the kitty images whose cells `f` shows.
+fn shown_ids(f: &Frame) -> BTreeSet<u32> {
+    placed(f)
+        .iter()
+        .map(|(_, _, fg)| match fg {
+            Color::Rgb(r, g, b) => {
+                u32::from(*r) << 16 | u32::from(*g) << 8 | u32::from(*b)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+impl Told {
+    /// The ids of the blank pictures the terminal was asked to hold, in
+    /// the graphics or after them: each 500×600 px, to be answered.
+    fn questions(&self) -> Vec<u32> {
+        let blank = |keys: &&String| key(keys, "a") == Some("t");
+        let question = |keys: &String| {
+            let size = (key(keys, "s"), key(keys, "v"), key(keys, "q"));
+            assert_eq!(size, (Some("500"), Some("600"), Some("0")), "{keys}");
+            id_in(keys)
+        };
+        let all = self.graphics.iter().chain(&self.asked);
+        all.filter(blank).map(question).collect()
+    }
+
+    /// The ids of the images sent (`a=T`).
+    fn sent(&self) -> Vec<u32> {
+        let sent = |keys: &&String| key(keys, "a") == Some("T");
+        self.graphics
+            .iter()
+            .filter(sent)
+            .map(|k| id_in(k))
+            .collect()
+    }
+
+    /// The ids of the images deleted (`a=d,d=I`).
+    fn deleted(&self) -> Vec<u32> {
+        let deleted = |keys: &&String| {
+            key(keys, "a") == Some("d") && key(keys, "d") == Some("I")
+        };
+        self.graphics
+            .iter()
+            .filter(deleted)
+            .map(|k| id_in(k))
+            .collect()
+    }
+}
+
+/// The terminal's answer about image `id`: `OK`, or why not.
+fn says(id: u32, answer: &str) -> AppEvent {
+    reply(Reply::KittyGraphics(
+        format!("i={id};{answer}").into_bytes(),
+    ))
+}
+
+/// `5+` takes the picture in `a` to 200%, within the room the terminal is
+/// taken to have, asking nothing; `+` past it asks the terminal, and the
+/// key waits for its answer, saying nothing. The blank picture's id, and
+/// the images shown at 200%.
+fn past_the_room(a: &mut App) -> (u32, BTreeSet<u32>) {
+    drawn(a);
+    press(a, "5+");
+    let told = drawn(a);
+    assert_eq!(zoom_of(a), ImageZoom::Percent(200));
+    assert_eq!(told.questions(), []);
+    let shown = told.shown;
+    assert!(!shown.is_empty());
+    press(a, "+");
+    let told = drawn(a);
+    assert_eq!(zoom_of(a), ImageZoom::Percent(200));
+    assert_eq!(a.message(), None);
+    let [test] = told.questions()[..] else {
+        panic!("{:?}", told.asked);
+    };
+    (test, shown)
+}
+
+#[test]
+fn the_zoom_stops_where_the_terminal_has_no_room_and_asks_it_once() {
+    // Four bytes a pixel, padded to whole cells: 200% is 600×200 px,
+    // 480,000 bytes, within the 500,000; 250% 750×260 px (13 rows of 20),
+    // 780,000; 300% 900×300, 1,080,000; 400% 1200×400, 1,920,000.
+    let mut a = holding_little(&["pic.svg"]);
+    let (test, shown) = past_the_room(&mut a);
+    // It holds that much: the zoom goes on, what shows is sent again (the
+    // terminal may have dropped it to make room), the blank picture goes.
+    feed(&mut a, [says(test, "OK")]);
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(250));
+    let told = drawn(&mut a);
+    for id in &shown {
+        assert!(told.sent().contains(id), "{id} in {:?}", told.graphics);
+    }
+    assert!(told.deleted().contains(&test), "{:?}", told.graphics);
+    // Within its 1,200,000 bytes, 300%; past them it stops, and asks
+    // nothing again.
+    press(&mut a, "+");
+    let mut questions = drawn(&mut a).questions();
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(300));
+    press(&mut a, "+");
+    assert_eq!(a.message(), Some("Can't zoom in further"));
+    questions.extend(drawn(&mut a).questions());
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(300));
+    assert_eq!(questions, []);
+}
+
+#[test]
+fn a_terminal_that_refuses_or_never_answers_keeps_the_small_store() {
+    // A refusal: the zoom stays, said, and nothing is sent again.
+    let mut a = holding_little(&["pic.svg"]);
+    let (test, _) = past_the_room(&mut a);
+    feed(&mut a, [says(test, "ENOMEM: out of memory")]);
+    assert_eq!(a.message(), Some("Can't zoom in further"));
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+    let told = drawn(&mut a);
+    assert_eq!(told.deleted(), [test]);
+    assert_eq!(told.sent(), []);
+    // No answer: given up on after a while, the same.
+    let mut a = holding_little(&["pic.svg"]);
+    let (test, shown) = past_the_room(&mut a);
+    take(&mut a, vec![Step::After(2_000)]);
+    assert_eq!(a.message(), Some("Can't zoom in further"));
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+    let told = drawn(&mut a);
+    assert_eq!(told.deleted(), [test]);
+    assert_eq!(told.sent(), []);
+    // A yes that comes late: nothing zooms, but what shows is sent again,
+    // and the terminal holds what it was asked to.
+    feed(&mut a, [says(test, "OK")]);
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+    let told = drawn(&mut a);
+    assert_eq!(told.sent(), Vec::from_iter(shown));
+    press(&mut a, "+");
+    let told = drawn(&mut a);
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(250));
+    assert_eq!(told.questions(), []);
+}
+
+#[test]
+fn a_session_that_never_needs_more_than_the_small_store_asks_nothing() {
+    let mut a = holding_little(&["pic.svg"]);
+    let mut questions = drawn(&mut a).questions();
+    let mut zoom = |a: &mut App, keys: &str| {
+        press(a, keys);
+        questions.extend(drawn(a).questions());
+        zoom_of(a)
+    };
+    for _ in 0..5 {
+        zoom(&mut a, "+");
+    }
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+    while a.message().is_none() {
+        zoom(&mut a, "-");
+    }
+    assert_eq!(a.message(), Some("Can't zoom out further"));
+    assert_eq!(zoom(&mut a, "0"), ImageZoom::Fit);
+    assert_eq!(zoom(&mut a, "5+"), ImageZoom::Percent(200));
+    assert_eq!(zoom(&mut a, "0"), ImageZoom::Fit);
+    assert_eq!(questions, []);
+}
+
+#[test]
+fn the_store_question_is_no_file_failure_and_its_id_is_no_pictures() {
+    // Pictures through files: the blank picture refused is no file the
+    // terminal could not read.
+    let dir = Dir::new();
+    let mut a = holding_little(&["pic.svg"]);
+    a.set_picture_files(Some(files_in(&dir)));
+    confirmed(&mut a, &dir);
+    let (test, _) = past_the_room(&mut a);
+    feed(&mut a, [says(test, "ENOMEM: out of memory")]);
+    assert_eq!(a.message(), Some("Can't zoom in further"));
+    assert_eq!(a.sending(), Some(Sending::Files));
+    assert_eq!(drawn(&mut a).sent(), []);
+
+    // While it is asked, the editor waits for its answer, and no picture
+    // takes its id; `-` goes at once, and the `+` waiting goes with it.
+    let mut a = holding_little(&["pic.svg"]);
+    let (test, _) = past_the_room(&mut a);
+    assert!(a.answers_owed().is_some());
+    a.start_image_ids_at(test);
+    press(&mut a, "-");
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(175));
+    let told = drawn(&mut a);
+    assert!(!told.sent().is_empty() && !told.sent().contains(&test));
+    assert!(!told.shown.contains(&test));
+    feed(&mut a, [says(test, "OK")]);
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(175));
+    assert_eq!(a.answers_owed(), None);
+
+    // Another file shown meanwhile: the answer zooms neither.
+    let mut a = holding_little(&["a.svg", "b.svg"]);
+    let (test, _) = past_the_room(&mut a);
+    press(&mut a, ":n");
+    drawn(&mut a);
+    feed(&mut a, [says(test, "OK")]);
+    assert_eq!(a.files[0].image.zoom(), ImageZoom::Percent(200));
+    assert_eq!(a.files[1].image.zoom(), ImageZoom::Fit);
+    press(&mut a, ":p");
+    drawn(&mut a);
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(200));
+
+    // Inside tmux, the question and the blank picture's deletion go
+    // through it.
+    let mut a = holding_little(&["pic.svg"]);
+    a.set_tmux(true);
+    drawn(&mut a);
+    press(&mut a, "5+");
+    drawn(&mut a);
+    press(&mut a, "+");
+    frame(&mut a);
+    let question = a.take_probe().expect("the terminal is asked");
+    assert!(question.starts_with(b"\x1bPtmux;\x1b\x1b_Ga=t,"));
+    let test = id_in(&keys_of(&question)[0]);
+    feed(&mut a, [says(test, "ENOMEM: out of memory")]);
+    let f = frame(&mut a);
+    let deletion = format!("a=d,d=I,i={test},");
+    let deleted: Vec<&[u8]> = graphics(&f)
+        .into_iter()
+        .filter(|g| String::from_utf8_lossy(g).contains(&deletion))
+        .collect();
+    assert_eq!(deleted.len(), 1);
+    assert!(deleted[0].starts_with(b"\x1bPtmux;"));
 }

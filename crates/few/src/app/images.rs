@@ -87,8 +87,8 @@ use few_fmt_image::draw_from;
 use few_graphics::{
     FileSize, Iterm2Image, KITTY_FILE_QUERY_ID, KittyCells, KittyImage,
     Protocol, RawPixels, SendError, SixelImage, Transfer, iterm2_file,
-    iterm2_file_len, kitty_file_query, kitty_query, kitty_query_ok,
-    kitty_reply, tmux_wrap,
+    iterm2_file_len, kitty_delete, kitty_file_query, kitty_query,
+    kitty_query_ok, kitty_reply, kitty_store_query, tmux_wrap,
 };
 use few_term::{
     CELL_SIZE_QUERY, DEVICE_ATTRIBUTES_QUERY, Frame, Graphic, Layer, Picture,
@@ -99,6 +99,7 @@ use ratatui_core::layout::Rect;
 use super::compose::Placement;
 use super::marks::Spot;
 use super::pages::mark;
+use super::zoom::ZoomStep;
 use super::{App, AppEvent, FileView};
 use crate::origin::BookKind;
 use crate::picture_files::{PictureFile, PictureFiles, Sending};
@@ -113,6 +114,22 @@ const MAX_ID: u32 = 0xFF_FFFF;
 /// terminal answers within a millisecond or two, and the place stays blank
 /// meanwhile.
 pub(super) const ANSWER_WAIT: Duration = Duration::from_millis(100);
+
+/// What a terminal drawing kitty's pictures is taken to hold of them
+/// together until it is asked: 128 MiB, as Rex holds (kitty and Ghostty
+/// hold more).
+pub(super) const SMALL_STORE: u64 = 128 << 20;
+
+/// The size of the blank picture the terminal is asked to hold, once, the
+/// first time a zoom needs more than [`SMALL_STORE`]: 320,000,000 bytes of
+/// RGBA, what Ghostty holds (kitty holds a little more).
+const STORE_QUERY: (u32, u32) = (10_000, 8_000);
+
+/// How long the terminal's answer about the blank picture is waited for:
+/// the question is a few hundred kilobytes, which a terminal on the same
+/// machine answers within tens of milliseconds; a slow link takes longer,
+/// and a later answer still counts.
+const STORE_WAIT: Duration = Duration::from_secs(2);
 
 /// The most a picture's decoded pixels may take to be kept while its file
 /// shows (about 64 megapixels), and the pages of a view decoded whole (its
@@ -180,6 +197,28 @@ enum FileQuestion {
     Asking { until: Instant, test: PictureFile },
     /// Answered, or no answer is coming.
     Over,
+}
+
+/// What a terminal drawing kitty's pictures holds of them, or where asking
+/// it stands. It keeps every image few sends, up to a total of bytes: an
+/// image past it is refused, and a new one that doesn't fit beside the
+/// others makes it drop the oldest, even while they show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Store {
+    /// Not asked: taken to hold the small store.
+    Unasked,
+    /// Asked, by having it hold a blank picture under id `test` (never
+    /// shown), until `until`: the zoom key waiting for the answer, its step
+    /// and count, goes on once it comes, while file `file` shows.
+    Asking {
+        until: Instant,
+        test: u32,
+        file: usize,
+        waiting: Option<(ZoomStep, Option<u64>)>,
+    },
+    /// It holds `bytes`. `late`: the blank picture's id while its answer
+    /// may still come, after the wait for it was over.
+    Known { bytes: u64, late: Option<u32> },
 }
 
 /// The answer a terminal gives last to a question few asked it: the
@@ -303,6 +342,14 @@ pub(super) struct Images {
     /// Kitty images the frame places anew (see [`place_kitty`]): sent
     /// after its transmissions, so an image sent with it is placed too.
     pub(super) places: Vec<Arc<[u8]>>,
+    /// What the terminal holds of kitty's pictures, or where asking it
+    /// stands.
+    store: Store,
+    /// What the terminal is taken to hold of kitty's pictures until it is
+    /// asked.
+    small_store: u64,
+    /// The size of the blank picture it is asked with, in pixels.
+    store_query: (u32, u32),
 }
 
 /// A decode on its way.
@@ -349,6 +396,9 @@ impl Default for Images {
             kept_cap: KEPT_BYTES,
             handed: Vec::new(),
             places: Vec::new(),
+            store: Store::Unasked,
+            small_store: SMALL_STORE,
+            store_query: STORE_QUERY,
         }
     }
 }
@@ -428,6 +478,62 @@ impl Images {
     /// window size, or when asked).
     fn cell_size_told(&self) -> bool {
         self.told_cell_px.or(self.answered_cell_px).is_some()
+    }
+
+    /// The most bytes of kitty's pictures the terminal holds together:
+    /// what it answered, else the small store.
+    pub(super) fn store_budget(&self) -> u64 {
+        match self.store {
+            Store::Known { bytes, .. } => bytes,
+            Store::Unasked | Store::Asking { .. } => self.small_store,
+        }
+    }
+
+    /// The most bytes of kitty's pictures the terminal holds together,
+    /// while it draws them: what zooms keep to; `None` under any other
+    /// protocol.
+    pub(super) fn kitty_store(&self) -> Option<u64> {
+        (self.drawing() == Drawing::Kitty).then(|| self.store_budget())
+    }
+
+    /// The bytes of the blank picture the terminal is asked to hold.
+    fn store_query_bytes(&self) -> u64 {
+        let (w, h) = self.store_query;
+        u64::from(w) * u64::from(h) * 4
+    }
+
+    /// The blank picture's id, while its answer may still come.
+    fn store_test(&self) -> Option<u32> {
+        match self.store {
+            Store::Asking { test, .. }
+            | Store::Known {
+                late: Some(test), ..
+            } => Some(test),
+            Store::Unasked | Store::Known { late: None, .. } => None,
+        }
+    }
+
+    /// Until when the terminal's answer about the blank picture is waited
+    /// for, while it is.
+    fn store_until(&self) -> Option<Instant> {
+        match self.store {
+            Store::Asking { until, .. } => Some(until),
+            Store::Unasked | Store::Known { .. } => None,
+        }
+    }
+
+    /// The blank picture `test` leaves the terminal with the next frame.
+    fn delete_store_test(&mut self, test: u32) {
+        let delete = self.passed_on([&kitty_delete(test)[..]]);
+        self.deletes.push((test..test + 1, delete.into()));
+    }
+
+    /// `seqs` join what is asked of the terminal after the next frame.
+    fn ask(&mut self, seqs: Vec<u8>) {
+        match &mut self.question {
+            Some(question) => question.extend_from_slice(&seqs),
+            None => self.question = Some(seqs),
+        }
     }
 
     /// The question whether the terminal reads pictures from files, when
@@ -2142,6 +2248,78 @@ impl App {
         self.images.frames_cap = bytes;
     }
 
+    /// Tells what the terminal is taken to hold of kitty's pictures until
+    /// it is asked, `small` bytes, and the size of the blank picture it is
+    /// asked with.
+    #[cfg(test)]
+    pub(crate) fn set_store(&mut self, small: u64, query: (u32, u32)) {
+        self.images.small_store = small;
+        self.images.store_query = query;
+    }
+
+    /// Whether a zoom key, `step` taken `count` times, waits: while the
+    /// terminal is asked what it holds, a step up waits for its answer, in
+    /// place of any waiting before it; a step down, or back to the size the
+    /// picture opened at, goes at once, and none waits from then on.
+    pub(super) fn zoom_waits(
+        &mut self,
+        step: ZoomStep,
+        count: Option<u64>,
+    ) -> bool {
+        let current = self.current;
+        let Store::Asking { file, waiting, .. } = &mut self.images.store
+        else {
+            return false;
+        };
+        if step == ZoomStep::In {
+            (*file, *waiting) = (current, Some((step, count)));
+            true
+        } else {
+            *waiting = None;
+            false
+        }
+    }
+
+    /// A zoom key, `step` taken `count` times, reached a size whose kitty
+    /// image takes `bytes`, more than the terminal is known to hold: when
+    /// it was never asked and the blank picture is no smaller, it is asked
+    /// now, once, by having it hold that picture (`a=t`, so it never shows,
+    /// answered whatever it says), and the key waits for its answer. Says
+    /// whether it waits. With no id free for the blank picture, the
+    /// terminal is taken to hold the small store, and nothing is asked.
+    pub(super) fn ask_the_store(
+        &mut self,
+        bytes: u64,
+        step: ZoomStep,
+        count: Option<u64>,
+    ) -> bool {
+        let im = &self.images;
+        if im.store != Store::Unasked || bytes > im.store_query_bytes() {
+            return false;
+        }
+        let in_use = self.ids_in_use();
+        let until = self.anim.now() + STORE_WAIT;
+        let file = self.current;
+        let im = &mut self.images;
+        let Some(test) = im.take_ids(1, &in_use) else {
+            im.store = Store::Known {
+                bytes: im.small_store,
+                late: None,
+            };
+            return false;
+        };
+        let question = kitty_store_query(test, im.store_query);
+        let question = im.passed_on([&question[..]]);
+        im.ask(question);
+        im.store = Store::Asking {
+            until,
+            test,
+            file,
+            waiting: Some((step, count)),
+        };
+        true
+    }
+
     /// Tells that few runs inside tmux: what is sent for images, and the
     /// question about them, go through tmux to the terminal outside (it
     /// passes them on when its `allow-passthrough` is on).
@@ -2196,19 +2374,30 @@ impl App {
             FileQuestion::Asking { until, .. } => Some(until),
             FileQuestion::NotAsked | FileQuestion::Over => None,
         };
-        answer.into_iter().chain(cell).chain(files).min()
+        let waits = [answer, cell, files, im.store_until()];
+        waits.into_iter().flatten().min()
     }
 
-    /// Until when answers to the question about images are waited for,
-    /// while the last of them has not come.
+    /// Until when answers to the questions about images are waited for,
+    /// while the last of them has not come: the question about what draws
+    /// them, and the one about what kitty's terminal holds of them.
     pub(super) fn image_answers_owed(&self) -> Option<Instant> {
-        self.images.owed.map(|(_, until)| until)
+        let im = &self.images;
+        let owed = im.owed.map(|(_, until)| until);
+        owed.into_iter().chain(im.store_until()).max()
     }
 
     /// The waits over by `now` end: a terminal that did not answer shows no
-    /// images, one that did not tell its cell size no sixel, and one that
-    /// did not say it read the test file gets pictures through itself.
+    /// images, one that did not tell its cell size no sixel, one that did
+    /// not say it read the test file gets pictures through itself, and one
+    /// that did not say it holds the blank picture is taken to hold the
+    /// small store (see [`App::store_answered`]).
     pub(super) fn answer_overdue(&mut self, now: Instant) {
+        if let Store::Asking { until, test, .. } = self.images.store
+            && until <= now
+        {
+            self.store_answered(test, None);
+        }
         let im = &mut self.images;
         if let FileQuestion::Asking { until, .. } = im.file_question
             && until <= now
@@ -2239,9 +2428,14 @@ impl App {
     /// nothing before them decided: sixel when they list it, else none;
     /// late, after the wait gave up, they still count. The cell size sizes
     /// images, and lets sixel be drawn. Answers to questions few did not
-    /// ask change nothing. Answers about files are taken in first (see
+    /// ask change nothing. The answer about the blank picture is taken in
+    /// before anything else, and goes nowhere else (see
+    /// [`App::on_store_reply`]); answers about files are taken in next (see
     /// [`App::on_files_reply`]).
     pub(super) fn on_reply(&mut self, reply: &Reply) {
+        if self.on_store_reply(reply) {
+            return;
+        }
         let im = &mut self.images;
         if im.owed.is_some_and(|(last, _)| last.is(reply)) {
             im.owed = None;
@@ -2303,6 +2497,68 @@ impl App {
                 self.image_sizes_changed();
             }
             _ => {}
+        }
+    }
+
+    /// Takes in the terminal's answer about the blank picture asked to hold
+    /// (see [`App::ask_the_store`]), when `reply` is one; says whether it
+    /// was. It is no answer about a file or a picture.
+    fn on_store_reply(&mut self, reply: &Reply) -> bool {
+        let Reply::KittyGraphics(payload) = reply else {
+            return false;
+        };
+        let Some(answer) = kitty_reply(payload) else {
+            return false;
+        };
+        if self.images.store_test() != Some(answer.id) {
+            return false;
+        }
+        self.store_answered(answer.id, Some(answer.ok));
+        true
+    }
+
+    /// What the terminal answered about the blank picture `test`: that it
+    /// holds it (`Some(true)`), not (`Some(false)`), or nothing in time
+    /// (`None`). Holding it, it holds that much; and as it may have dropped
+    /// what few sent before to make room, what shows is sent again. Else it
+    /// holds the small store. Answered in time or not, the blank picture
+    /// leaves the terminal with the next frame, and the zoom key waiting
+    /// for the answer goes on, from the zoom asked, while its file shows.
+    /// A yes that comes later raises what it holds all the same, and what
+    /// shows is sent again; the zoom given up on stays so.
+    fn store_answered(&mut self, test: u32, holds: Option<bool>) {
+        let im = &mut self.images;
+        let held = im.store_query_bytes().max(im.small_store);
+        let waiting = match im.store {
+            Store::Asking { file, waiting, .. } => {
+                im.delete_store_test(test);
+                waiting.filter(|_| file == self.current)
+            }
+            Store::Unasked | Store::Known { .. } => None,
+        };
+        im.store = match (holds, im.store) {
+            (Some(true), _) => Store::Known {
+                bytes: held,
+                late: None,
+            },
+            (Some(false), Store::Known { bytes, .. }) => {
+                Store::Known { bytes, late: None }
+            }
+            (Some(false), _) => Store::Known {
+                bytes: im.small_store,
+                late: None,
+            },
+            (None, _) => Store::Known {
+                bytes: im.small_store,
+                late: Some(test),
+            },
+        };
+        if holds == Some(true) {
+            self.resend_image();
+        }
+        self.dirty = true;
+        if let Some((step, count)) = waiting {
+            self.zoom(step, count);
         }
     }
 
@@ -2411,7 +2667,8 @@ impl App {
             files.as_deref(),
             Some(DEVICE_ATTRIBUTES_QUERY),
         ];
-        im.question = Some(im.passed_on(seqs.into_iter().flatten()));
+        let question = im.passed_on(seqs.into_iter().flatten());
+        im.ask(question);
         im.asked = true;
         im.detect = Detect::Asking { until };
         im.owed = Some((LastAnswer::DeviceAttributes, until));
@@ -2426,8 +2683,8 @@ impl App {
         let Some(files) = im.file_question_for(until) else {
             return;
         };
-        im.question =
-            Some(im.passed_on([&files[..], DEVICE_ATTRIBUTES_QUERY]));
+        let question = im.passed_on([&files[..], DEVICE_ATTRIBUTES_QUERY]);
+        im.ask(question);
         im.owed = Some((LastAnswer::DeviceAttributes, until));
     }
 
@@ -2436,7 +2693,7 @@ impl App {
     fn ask_cell_size(&mut self) {
         let until = self.anim.now() + ANSWER_WAIT;
         let im = &mut self.images;
-        im.question = Some(CELL_SIZE_QUERY.to_vec());
+        im.ask(CELL_SIZE_QUERY.to_vec());
         im.cell_question = CellQuestion::Asking { until };
         im.owed = Some((LastAnswer::CellSize, until));
     }
@@ -2638,6 +2895,11 @@ impl App {
     /// count as sent.
     pub fn take_image_cleanup(&mut self, keep_shown: bool) -> Vec<u8> {
         self.gather_stale_deletes();
+        // The blank picture the terminal was asked to hold, should it hold
+        // it still.
+        if let Store::Asking { test, .. } = self.images.store {
+            self.images.delete_store_test(test);
+        }
         let Images {
             deletes, on_screen, ..
         } = &mut self.images;
@@ -3081,6 +3343,9 @@ impl App {
             held(fv);
             fv.each_aside(&mut held);
         }
+        // The blank picture the terminal was asked to hold, while its answer
+        // may still come.
+        in_use.extend(self.images.store_test().map(|id| id..id + 1));
         in_use
     }
 
