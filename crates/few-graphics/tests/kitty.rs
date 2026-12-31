@@ -57,6 +57,17 @@ fn commands(bytes: &[u8]) -> Vec<&[u8]> {
 /// Reads a transmitted image back: control keys of the first command (without
 /// `m`), the inflated pixels, and the payload size of every chunk.
 fn read_back(bytes: &[u8]) -> (String, Vec<u8>, Vec<usize>) {
+    let (keys, compressed, sizes) = payload(bytes);
+    let mut pixels = Vec::new();
+    ZlibDecoder::new(&compressed[..])
+        .read_to_end(&mut pixels)
+        .expect("valid zlib");
+    (keys, pixels, sizes)
+}
+
+/// A transmitted image's control keys of the first command (without `m`),
+/// its zlib data, and the payload size of every chunk.
+fn payload(bytes: &[u8]) -> (String, Vec<u8>, Vec<usize>) {
     let cmds = commands(bytes);
     let mut b64 = Vec::new();
     let mut sizes = Vec::new();
@@ -85,11 +96,7 @@ fn read_back(bytes: &[u8]) -> (String, Vec<u8>, Vec<usize>) {
         b64.extend_from_slice(payload);
     }
     let compressed = STANDARD.decode(&b64).expect("valid base64");
-    let mut pixels = Vec::new();
-    ZlibDecoder::new(&compressed[..])
-        .read_to_end(&mut pixels)
-        .expect("valid zlib");
-    (first_keys, pixels, sizes)
+    (first_keys, compressed, sizes)
 }
 
 #[test]
@@ -597,33 +604,41 @@ fn tile_sizes(
     (kitty, sizes)
 }
 
-/// How many cells a picture takes along its long side and its short one:
-/// one side long enough for several tiles, the other short, so that the
-/// pixels stay few enough to allocate.
-fn long_and_short() -> impl Strategy<Value = (u16, u32)> {
-    prop_oneof![(1u16..900, 1u32..8), (1u16..8, 1u32..900),]
+/// The most pixels a picture of the tiling test is drawn with: enough for
+/// several tiles each way once it shows larger, few enough to allocate.
+const MOST_DRAWN: u64 = 4_000_000;
+
+/// A drawing of `wanted` (width, height) pixels made smaller, a whole
+/// number of times, until it has no more than [`MOST_DRAWN`] pixels.
+fn within_most_drawn(wanted: (u32, u32)) -> (u32, u32) {
+    let at = |k: u32| ((wanted.0 / k).max(1), (wanted.1 / k).max(1));
+    let pixels = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+    let k = (1..).find(|&k| pixels(at(k)) <= MOST_DRAWN).unwrap();
+    at(k)
 }
 
 proptest! {
     /// Whatever the cells, the picture and how much larger it shows, no
     /// tile is wider or taller than 10,000 px, there are as many tiles as
     /// `ids_for` says, their bytes add up to `stored_bytes`, and every
-    /// cell names the tile holding it.
+    /// cell names the tile holding it, across rows of tiles as along them.
     #[test]
     fn no_tile_passes_ten_thousand_pixels_and_every_cell_names_its_own(
         cell in (1u16..60, 1u16..80),
-        (cols, rows) in long_and_short(),
-        // The picture as a share of what shows, in hundredths.
+        cols in 1u16..900,
+        rows in 1u32..900,
+        // The picture as a share of what shows, in hundredths, before it is
+        // drawn smaller to keep its pixels few.
         share in 1u32..=100,
     ) {
         let shown = (
             u32::from(cols) * u32::from(cell.0),
             rows * u32::from(cell.1),
         );
-        let drawn = (
+        let drawn = within_most_drawn((
             (shown.0 * share / 100).max(1),
             (shown.1 * share / 100).max(1),
-        );
+        ));
         // Never touched: the files are asked for their sizes alone.
         let pixels = vec![0; drawn.0 as usize * drawn.1 as usize * 4];
         let img = image(drawn.0, drawn.1, pixels);
@@ -700,17 +715,28 @@ fn tiles_of_tall_cells_hold_fewer_rows_than_can_be_named() {
 
 #[test]
 fn the_store_question_is_a_blank_picture_of_exactly_its_size() {
-    // 10,000 × 8,000 px of RGBA: 320,000,000 bytes, every one zero.
+    // 10,000 × 8,000 px of RGBA: 320,000,000 bytes, every one zero, read
+    // a piece at a time (the decoder checks the Adler-32 at the end).
     let q = kitty_store_query(42, (10_000, 8_000));
-    let (keys, back, sizes) = read_back(&q);
+    let (keys, compressed, sizes) = payload(&q);
     assert_eq!(key(&keys, "a"), "t");
     assert_eq!(key(&keys, "f"), "32");
     assert_eq!(key(&keys, "o"), "z");
     assert_eq!(key(&keys, "i"), "42");
     assert_eq!(key(&keys, "q"), "0");
     assert_eq!((key(&keys, "s"), key(&keys, "v")), ("10000", "8000"));
-    assert_eq!(back.len(), 320_000_000);
-    assert!(back.iter().all(|&b| b == 0));
+    let mut z = ZlibDecoder::new(&compressed[..]);
+    let (mut piece, zeros) = (vec![0; 64 << 10], vec![0; 64 << 10]);
+    let mut len: u64 = 0;
+    loop {
+        let read = z.read(&mut piece).expect("valid zlib");
+        if read == 0 {
+            break;
+        }
+        assert!(piece[..read] == zeros[..read], "not zeros near {len}");
+        len += read as u64;
+    }
+    assert_eq!(len, 320_000_000);
     assert!(sizes.iter().all(|&n| n <= 4096));
     // A size that is no whole number of the repeated piece.
     let (_, back, _) = read_back(&kitty_store_query(7, (333, 77)));
