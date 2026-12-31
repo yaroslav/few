@@ -11,13 +11,14 @@
 //!   gigabytes. The extents the description lists are counted before
 //!   heic-rs reads the description at all (it keeps 24 bytes for each, and
 //!   an extent may take no room in the file);
-//! - the colours: the file's colour description, else the one its stream
-//!   carries, else BT.601 at limited range (H.265's reading of a stream
-//!   that says nothing), an unspecified matrix being BT.601. That is how
-//!   libheif and macOS read them, and how an iPhone's photos (which
-//!   describe their colours with an ICC profile only, their stream saying
-//!   BT.601 at full range) are read; heic-rs alone takes BT.709 at limited
-//!   range and never looks at the stream;
+//! - the colours: the file's colour description (a grid's own, else its
+//!   tiles'), else the one its stream carries, else BT.601 at limited
+//!   range (H.265's reading of a stream that says nothing), an unspecified
+//!   matrix being BT.601. That is how libheif and macOS read them, and how
+//!   an iPhone's photos (which describe their colours with an ICC profile
+//!   only, their stream saying BT.601 at full range) are read; heic-rs's
+//!   own decoding reads them so too, but where neither the file nor its
+//!   stream says, it takes BT.709 at limited range;
 //! - `imir` as libheif and libavif read it, and as few reads AVIF's: 0
 //!   swaps top and bottom, 1 left and right. heic-rs reads it the other way
 //!   round.
@@ -601,6 +602,8 @@ pub(super) fn picture(file: &[u8], plan: &Plan) -> Result<Image, ImageError> {
     let ctx = opened(file).map_err(Failure::reason)?;
     let id = ctx.meta.primary;
     let p = ctx.props(id).map_err(|e| described(e).reason())?;
+    let declared =
+        ctx.declared_nclx(id).map_err(|e| described(e).reason())?;
     let colour = composed(&ctx, id, &p)?;
     let alpha = match ctx.alpha_item(id).map_err(|e| described(e).reason())? {
         Some(alpha) => {
@@ -618,7 +621,7 @@ pub(super) fn picture(file: &[u8], plan: &Plan) -> Result<Image, ImageError> {
         }
         None => None,
     };
-    let nclx = colours(&p, plan.signal);
+    let nclx = colours(declared, plan.signal);
     let image = color::convert(
         &colour,
         alpha.as_ref(),
@@ -683,18 +686,21 @@ fn decoded(
     Ok(frame)
 }
 
-/// How the samples become colours: as the file says, else as its stream
-/// says, else as H.265 reads a stream that says nothing (an unspecified
-/// matrix at limited range); an unspecified matrix is BT.601.
-fn colours(p: &ItemProps<'_>, stream: Option<Signal>) -> Nclx {
+/// How the samples become colours: as the file says (`declared`: the
+/// item's own colour box, or a grid's tiles' when it has none), else as its
+/// stream says, else as H.265 reads a stream that says nothing (an
+/// unspecified matrix at limited range); an unspecified matrix is BT.601.
+fn colours(declared: Option<Nclx>, stream: Option<Signal>) -> Nclx {
     let mut nclx =
-        p.nclx.or_else(|| stream.map(Signal::nclx)).unwrap_or(Nclx {
-            primaries: 2,
-            transfer: 2,
-            matrix: MatrixCoefficients::Unspecified,
-            matrix_code: 2,
-            range: Range::Limited,
-        });
+        declared
+            .or_else(|| stream.map(Signal::nclx))
+            .unwrap_or(Nclx {
+                primaries: 2,
+                transfer: 2,
+                matrix: MatrixCoefficients::Unspecified,
+                matrix_code: 2,
+                range: Range::Limited,
+            });
     if nclx.matrix == MatrixCoefficients::Unspecified {
         nclx.matrix = MatrixCoefficients::Bt601;
     }

@@ -208,11 +208,13 @@ csvwalker = "0.1.0"
 # HEIC elsewhere, only in a build with the `heic` feature: pure Rust, no
 # unsafe code, and without its features (no rayon: a picture decodes on
 # few's own drawing thread; no `std`, whose file reading few doesn't use),
-# so no other crate comes with it. Pinned: few-fmt-image runs its steps
-# itself (the colour description from the stream when the file gives none,
-# `imir` read as libheif reads it) and plans a decode's memory from what 0.1.4
-# allocates; audit all of it on any upgrade.
-heic-rs = { version = "=0.1.4", default-features = false }
+# so no other crate comes with it (its encoder, which few never calls, is
+# built in). Pinned: few-fmt-image runs its steps itself (the colours where
+# neither the file nor its stream says, `imir` read as libheif reads it),
+# plans a decode's memory from what 0.2.0 allocates and checks a file's
+# description and its pictures' data before heic-rs reads them; audit all
+# of it on any upgrade.
+heic-rs = { version = "=0.2.0", default-features = false }
 
 # HTML pages: html5ever parses them as browsers do (pure Rust), into
 # few-fmt-html's own compact tree through its `TreeSink` (markup5ever's,

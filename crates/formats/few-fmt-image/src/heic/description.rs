@@ -6,7 +6,7 @@
 //! ImageIO takes over a second just to describe a file whose one picture
 //! has 4 million property associations, and two to decode it.
 //!
-//! heic-rs 0.1.4 reads every item location, information, reference and
+//! heic-rs 0.2.0 reads every item location, information, reference and
 //! property box in the meta box and keeps the last of each kind, so one
 //! that came earlier is never counted. It makes room for every item,
 //! extent, property, association and reference listed, for an extent 24
