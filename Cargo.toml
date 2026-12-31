@@ -183,16 +183,19 @@ siphasher = "=1.0.6"
 # DjVu: pure Rust, written from the DjVu v3 specification; default features
 # only (no rayon: a page draws on few's own drawing thread). Pinned:
 # few-fmt-djvu's plan copies its choices (the IW44 subsample it takes for a
-# size, the first chunk alone decoded at a quarter size and below, the most a
-# coefficient block holds, the palette's blit map, a shared dictionary kept
-# decoded for its parse's life) and leans on its ceilings; few reads the
-# hidden text itself and never calls its text parser. Audit those, its unsafe
-# code and the text format few reads on any upgrade.
-djvu-rs = "=0.43.0"
+# size and a background stored smaller, the first chunk alone decoded at a
+# quarter size and below, the most a coefficient block holds, what a mask
+# and its palette's map hold for the size its JB2 stream says, a shared
+# dictionary kept decoded for its parse's life) and leans on its ceilings;
+# few reads the hidden text and the outline itself and never calls its text
+# parser. Audit those, its unsafe code and the text format few reads on any
+# upgrade.
+djvu-rs = "=1.0.0"
 # djvu-rs's own ZP coder (in the tree with it, pinned with it): few reads a
 # BZZ stream's first block size from it, so an outline or metadata that would
-# unpack past few's bound is refused before djvu-rs unpacks it.
-djvu-zp = "=0.43.0"
+# unpack past few's bound is refused before djvu-rs unpacks it, and a JB2
+# stream's page size, which a mask's plan is made for.
+djvu-zp = "=1.0.0"
 
 # HEIC on macOS: the system's own decoder (ImageIO), its frameworks loaded at
 # the first call, never linked. A crate of its own, in its own repository.

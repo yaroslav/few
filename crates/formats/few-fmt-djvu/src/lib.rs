@@ -31,6 +31,7 @@ mod detect;
 mod facts;
 mod file;
 mod format;
+mod jb2;
 mod open;
 mod outline;
 mod page;

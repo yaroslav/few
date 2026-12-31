@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::ops::Range;
 use std::path::Path;
 
@@ -90,10 +90,12 @@ fn parsed(
             doc,
             dictionaries: resolver.dictionaries.into_inner(),
         }),
-        Ok(Err(DocError::IndirectResolve(name))) => Err(match folder {
-            Some(_) => DjvuError::Missing(name),
-            None => DjvuError::Elsewhere,
-        }),
+        Ok(Err(DocError::IndirectResolve { name, .. })) => {
+            Err(match folder {
+                Some(_) => DjvuError::Missing(name),
+                None => DjvuError::Elsewhere,
+            })
+        }
         Ok(Err(DocError::NoResolver)) => Err(DjvuError::Elsewhere),
         Ok(Err(_)) | Err(_) => Err(DjvuError::Damaged),
     }
@@ -115,11 +117,11 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     /// The bytes of the file `name` names; refused (djvu-rs then says it
-    /// couldn't resolve it) for a name that isn't a plain file name, or one
-    /// that isn't a regular file in the index's folder, or one past the
-    /// bound.
+    /// couldn't resolve it, by its name) for a name that isn't a plain file
+    /// name, or one that isn't a regular file in the index's folder, or one
+    /// past the bound.
     fn read(&self, name: &str) -> Result<Vec<u8>, DocError> {
-        let refused = || DocError::IndirectResolve(name.to_owned());
+        let refused = || DocError::Io(io::ErrorKind::NotFound.into());
         let folder = self.folder.ok_or_else(refused)?;
         let left = self.left.get();
         match read_beside(folder, name, left) {
