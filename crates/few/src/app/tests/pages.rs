@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use ratatui_core::style::Color;
 
 use super::anim::{fake_clock, now, tick};
-use super::images::shown_with;
+use super::images::{refusal, shown_with};
 use super::*;
 use crate::test_image::{TestImage, pages_view};
 
@@ -26,11 +26,21 @@ fn pages(n: usize) -> Vec<Arc<TestImage>> {
 /// `doc.pdf` of `pages` at 40×24 (23 text rows), no scrollbar, drawn as
 /// `protocol` draws.
 fn showing(pages: &[Arc<TestImage>], protocol: Option<Protocol>) -> App {
+    showing_in(pages, protocol, (40, 24))
+}
+
+/// `doc.pdf` of `pages` in a window `size` large, no scrollbar, drawn as
+/// `protocol` draws.
+fn showing_in(
+    pages: &[Arc<TestImage>],
+    protocol: Option<Protocol>,
+    size: (u16, u16),
+) -> App {
     let opts = Options {
         scrollbar: false,
         ..opts_for(Preset::Default)
     };
-    let a = App::new(vec![pages_view("doc.pdf", pages)], opts, (40, 24));
+    let a = App::new(vec![pages_view("doc.pdf", pages)], opts, size);
     shown_with(protocol, a)
 }
 
@@ -418,6 +428,91 @@ fn kitty_pages_ahead_stay_within_the_store_and_a_page_past_it_says_so() {
     assert_eq!(
         row_text(&f, 22).trim(),
         "[page 5 — the terminal has no room …"
+    );
+    assert_eq!(ids_drawn(&f).len(), 3);
+}
+
+#[test]
+fn a_page_the_terminal_refuses_says_why_in_its_place() {
+    // At 64 columns each page fills the 60 its margins leave, 600×150 px,
+    // 8 rows, 10 with its margins: page 2's box is rows 11 to 18, and page
+    // 3's starts on row 21.
+    let stack = pages(3);
+    let mut a = showing_in(&stack, Some(Protocol::Kitty), (64, 24));
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let f = frame(&mut a);
+    let page_2 = id_of(&f, 2, 11).expect("page 2 drawn");
+    let others: BTreeSet<u32> = ids_drawn(&f)
+        .into_iter()
+        .filter(|&id| id != page_2)
+        .collect();
+    assert_eq!(others.len(), 2, "{others:?}");
+
+    feed(&mut a, [refusal(page_2, "ENOMEM: out of memory")]);
+    let f = frame(&mut a);
+    // Said in the middle row of its box, 11 + (8 - 1) / 2.
+    assert_eq!(
+        row_text(&f, 14).trim(),
+        "[page 2 — the terminal refused it (ENOMEM: out of memory)]"
+    );
+    assert!(holding(&f).contains(&("a=d,d=I", page_2, None)));
+    assert_eq!(ids_drawn(&f), others, "pages 1 and 3 drawn");
+    assert!(a.take_decode().is_none(), "drawn again");
+    assert_eq!(stack[1].renders(), 1);
+    assert!(
+        !status(&mut a).contains("refused"),
+        "said in its place only"
+    );
+}
+
+#[test]
+fn a_screen_of_drawn_pages_past_the_store_drops_one_never_holding_more() {
+    // At 40×22, 21 text rows: three pages of 7 rows show. Each is stored
+    // padded to its 36×5 cells of 10×20 px, 360×100 px: 144,000 bytes; the
+    // terminal holds three.
+    const PAGE: u64 = 144_000;
+    const STORE: u64 = 3 * PAGE;
+    let stack = pages(8);
+    let mut a = showing_in(&stack, Some(Protocol::Kitty), (40, 22));
+    a.set_store(STORE, (1, 1));
+    // The images the terminal holds, as the frames leave it.
+    let mut held: BTreeSet<u32> = BTreeSet::new();
+    let mut drawn_within = |a: &mut App| {
+        let mut drawn = Vec::new();
+        loop {
+            let f = frame(a);
+            for (what, id, _) in holding(&f) {
+                match what {
+                    "a=T" => assert!(held.insert(id), "{id} sent again"),
+                    "a=d,d=I" => assert!(held.remove(&id), "{id} not held"),
+                    _ => {}
+                }
+            }
+            // Every page is one image.
+            let shown = ids_drawn(&f).len() as u64;
+            assert!(shown * PAGE <= STORE, "{shown} pages shown");
+            assert!(held.len() as u64 * PAGE <= STORE, "{held:?} held");
+            match decode_page(a, &stack) {
+                Some(page) => drawn.push(page),
+                None => return (drawn, f),
+            }
+        }
+    };
+    assert_eq!(drawn_within(&mut a).0, [1, 2, 3]);
+    // A page down: pages 2 to 4 show, page 1 goes.
+    press(&mut a, "7j");
+    assert_eq!(drawn_within(&mut a).0, [4]);
+    // Two rows up, the screen shows the document's rows 5 to 25: page 1's
+    // last row (its picture on rows 1 to 5), pages 2 and 3, and page 4's
+    // first four (its picture on rows 22 to 26). Taken top to bottom,
+    // page 1, new, has room, and page 4, drawn, has none: it says so in
+    // the middle of its rows on screen, 17 to 20, so on 17 + (4 - 1) / 2.
+    press(&mut a, "2k");
+    let (drawn, f) = drawn_within(&mut a);
+    assert_eq!(drawn, [1]);
+    assert_eq!(
+        row_text(&f, 18).trim(),
+        "[page 4 — the terminal has no room …"
     );
     assert_eq!(ids_drawn(&f).len(), 3);
 }

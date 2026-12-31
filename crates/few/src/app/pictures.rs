@@ -241,7 +241,15 @@ impl App {
         };
         drawings.plan(rows, opts, around, &**doc, protocol, budget);
         if let Some(protocol) = protocol {
-            drawings.use_planned(protocol, cell_px, |_| None, |_| 0, store);
+            let deletes = &mut self.images.deletes;
+            drawings.use_planned(
+                protocol,
+                cell_px,
+                |_| None,
+                |_| 0,
+                store,
+                deletes,
+            );
         }
         let waits = |block, wanted: &DrawingWanted| {
             asked.is_some_and(|(_, cover, asked)| {

@@ -782,6 +782,7 @@ impl App {
                 |page| hit_on(page).map(|h| (h.number, Arc::clone(&h.rects))),
                 &reading,
                 store,
+                &mut self.images.deletes,
             );
             // A zoom laid out at once: until every page on screen is drawn
             // at it, each shows a drawing of another size placed anew over

@@ -15,8 +15,10 @@ use proptest::prelude::*;
 
 use super::anim::fake_clock;
 use super::images::{
-    graphics, kitty_app, picture, reply, shown_with, starts,
+    decode, graphics, kitty_app, picture, refusal, reply, says, shown_with,
+    starts,
 };
+use super::pages::ids_drawn;
 use super::*;
 use crate::picture_files::{PictureFiles, Sending};
 use crate::test_image::TestImage;
@@ -234,6 +236,47 @@ fn every_page_the_terminal_answers_an_error_for_is_drawn_again_through_it() {
     }
     assert_eq!(renders(), [2, 2, 2]);
     assert_eq!(direct, 3);
+}
+
+#[test]
+fn a_refusal_of_a_picture_sent_directly_keeps_files_on() {
+    let dir = Dir::new();
+    let (image, view) = picture((100, 50));
+    let mut a = kitty_app(vec![view], (80, 10));
+    a.set_picture_files(Some(files_in(&dir)));
+    fake_clock(&mut a);
+    // The first frame asks whether the terminal reads pictures from files;
+    // the picture drawn meanwhile goes through the terminal.
+    frame(&mut a);
+    a.take_probe().expect("the file question");
+    decode(&mut a);
+    let f = frame(&mut a);
+    assert!(files_sent(&f).is_empty());
+    assert!(graphics(&f).iter().any(|g| starts(g, "\x1b_Ga=T,")));
+    let ids = ids_drawn(&f);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let id = *ids.first().unwrap();
+    // An error about an image nothing holds, before any went through a
+    // file, says nothing about files.
+    let unheld = refusal(id + 100, "ENOENT: no such image");
+    feed(&mut a, [unheld.clone()]);
+    assert_eq!(a.sending(), Some(Sending::Unknown));
+    // It reads the question's file, then refuses the picture.
+    fs::remove_file(named(&dir, 1)).unwrap();
+    feed(&mut a, [file_ok()]);
+    assert_eq!(a.sending(), Some(Sending::Files));
+    feed(&mut a, [refusal(id, "ENOMEM: out of memory")]);
+    let f = frame(&mut a);
+    let why = "the terminal refused it (ENOMEM: out of memory)";
+    assert!(says(&f, &format!("[image: pic.png — {why}]")));
+    assert_eq!(a.sending(), Some(Sending::Files));
+    assert!(a.take_decode().is_none(), "drawn again");
+    assert_eq!(image.renders(), 1);
+    assert!(dir.files().is_empty());
+    // While pictures go through files, the same error is about a file the
+    // terminal couldn't read: they go through the terminal from then on.
+    feed(&mut a, [unheld]);
+    assert_eq!(a.sending(), Some(Sending::Direct));
 }
 
 /// What happens to two pictures shown through files, one step at a time.

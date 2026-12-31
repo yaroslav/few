@@ -10,7 +10,8 @@
 //!
 //! What a kitty terminal holds of them bounds the blocks ahead too; a block
 //! on screen, or one a zoom asked shows, that it has no room for beside the
-//! others says so in its place, and is drawn once it has.
+//! others, drawn or not, says so in its place, and is drawn once it has. A
+//! block whose drawing the terminal refused says why in its place.
 //!
 //! A block decoded whole (a scanned page, once zoomed) keeps those pixels
 //! while its view shows, the blocks together within the pictures' cap: every
@@ -299,8 +300,10 @@ impl BlockDrawings {
     ///
     /// With `store`, what kitty's terminal holds, the blocks a zoom asked
     /// shows and, apart, those on screen are taken in the order planned
-    /// while each kind's bytes keep within it: one that would pass it, not
-    /// drawn yet, is failed with [`NO_ROOM`], never tried, until it fits.
+    /// while each kind's bytes keep within it, drawn or not: one that would
+    /// pass it is failed with [`NO_ROOM`], never tried, until it fits; one
+    /// drawn the terminal holds is deleted with the next frame (`deletes`),
+    /// so it never holds more of them than that.
     pub(super) fn use_planned(
         &mut self,
         protocol: Protocol,
@@ -308,6 +311,7 @@ impl BlockDrawings {
         marks: impl Fn(BlockId) -> Option<(u64, Arc<[PageRect]>)>,
         reading: impl Fn(BlockId) -> u8,
         store: Option<u64>,
+        deletes: &mut Vec<(Range<u32>, Arc<[u8]>)>,
     ) {
         let frame = self.frame;
         // What the blocks a zoom asked shows, and those on screen, take of
@@ -348,17 +352,15 @@ impl BlockDrawings {
                 Some(d) => {
                     d.used = frame;
                     let no_room = match &d.outcome {
-                        // Drawn: it stays, and counts.
-                        Outcome::Ready { .. } => {
-                            takes();
-                            false
-                        }
-                        Outcome::Pending => {
+                        Outcome::Ready { .. } | Outcome::Pending => {
                             let fits = takes();
                             if !fits {
+                                // Drawn, it leaves the terminal.
+                                delete_sent(d, deletes);
                                 d.outcome =
                                     Outcome::Failed(NO_ROOM.to_owned());
                                 d.ids = 0..0;
+                                d.placed = None;
                             }
                             !fits
                         }
@@ -748,6 +750,34 @@ impl BlockDrawings {
             }
             !is
         });
+    }
+
+    /// The drawing holding kitty image `id`, which the terminal refused,
+    /// when its pixels went through the terminal (not through files): it
+    /// fails with `reason`, said in its place, never drawn again while it
+    /// is kept, and its other tiles the terminal holds are deleted with the
+    /// next frame. Says whether there was one.
+    pub(super) fn refused(
+        &mut self,
+        id: u32,
+        reason: &str,
+        deletes: &mut Vec<(Range<u32>, Arc<[u8]>)>,
+    ) -> bool {
+        let Some(d) = self.drawings.iter_mut().find(|d| {
+            d.ids.contains(&id)
+                && matches!(
+                    &d.outcome,
+                    Outcome::Ready { image, .. }
+                        if image.kitty().is_some_and(|k| k.files.is_none())
+                )
+        }) else {
+            return false;
+        };
+        delete_sent(d, deletes);
+        d.outcome = Outcome::Failed(reason.to_owned());
+        d.ids = 0..0;
+        d.placed = None;
+        true
     }
 
     /// The drawing of image `id`, which the terminal could not take, goes: it

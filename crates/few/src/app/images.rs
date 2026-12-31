@@ -97,6 +97,7 @@ use few_term::{
 use ratatui_core::layout::Rect;
 
 use super::compose::Placement;
+use super::drawings::BlockDrawings;
 use super::marks::Spot;
 use super::pages::mark;
 use super::zoom::ZoomStep;
@@ -354,6 +355,10 @@ pub(super) struct Images {
     small_store: u64,
     /// The size of the blank picture it is asked with, in pixels.
     store_query: (u32, u32),
+    /// The kitty ids of the image the terminal refused last (see
+    /// [`App::refused`]): what it answers about its other tiles changes
+    /// nothing more, and no other image takes them meanwhile.
+    refused: Range<u32>,
 }
 
 /// A decode on its way.
@@ -403,6 +408,7 @@ impl Default for Images {
             store: Store::Unasked,
             small_store: SMALL_STORE,
             store_query: STORE_QUERY,
+            refused: 0..0,
         }
     }
 }
@@ -1205,6 +1211,47 @@ impl FileImage {
         images.filter_map(|image| image.kitty().map(|k| k.ids.clone()))
     }
 
+    /// Which of its pictures holds kitty image `id`, when its pixels went
+    /// through the terminal (not through files): the one kept on screen
+    /// while another size is drawn, or the one ready; and all the ids it
+    /// takes.
+    fn sent_directly(&self, id: u32) -> Option<(Held, Range<u32>)> {
+        let direct = |image: &ReadyImage| {
+            let k = image.kitty()?;
+            (k.files.is_none() && k.ids.contains(&id)).then(|| k.ids.clone())
+        };
+        if let Some(ids) = self.kept.as_ref().and_then(|k| direct(&k.image)) {
+            return Some((Held::Kept, ids));
+        }
+        match &self.outcome {
+            Outcome::Ready { image, .. } => {
+                direct(image).map(|ids| (Held::Ready, ids))
+            }
+            Outcome::Pending | Outcome::Failed(_) => None,
+        }
+    }
+
+    /// The picture ready fails, for `reason`, which its place says: a kitty
+    /// image the terminal holds is deleted with the next frame, and a
+    /// reading of its frames stops. It is not drawn again while it is
+    /// wanted as it is.
+    fn fail_ready(
+        &mut self,
+        reason: String,
+        deletes: &mut Vec<(Range<u32>, Arc<[u8]>)>,
+    ) {
+        let failed = Outcome::Failed(reason);
+        if let Outcome::Ready {
+            image, sent: true, ..
+        } = std::mem::replace(&mut self.outcome, failed)
+            && let Some(k) = image.kitty()
+        {
+            deletes.push((k.ids.clone(), Arc::clone(&k.delete)));
+        }
+        self.place_back = None;
+        self.cancel.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// What was made of its image goes: a picture prepared (and its frames)
     /// or a failure, and a picture kept on screen. It is decoded again when
     /// it is shown again. A kitty image the terminal still holds is deleted
@@ -1227,6 +1274,15 @@ impl FileImage {
         self.wanted = None;
         self.cancel.fetch_add(1, Ordering::SeqCst);
     }
+}
+
+/// Which of a file's pictures holds a kitty image (see
+/// [`FileImage::sent_directly`]).
+enum Held {
+    /// The one kept on screen while another size is drawn.
+    Kept,
+    /// The one ready.
+    Ready,
 }
 
 /// Which image waits for a decode's result (see [`App::waiting_image`]).
@@ -2174,6 +2230,15 @@ pub(super) fn render_px(
     }
 }
 
+/// What the terminal said, `message`, as words to show: its control
+/// characters left out.
+fn terminal_words(message: &[u8]) -> String {
+    String::from_utf8_lossy(message)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
 /// The bytes kitty's terminal holds for a picture shown as `fit` says, in
 /// cells of `cell_px` (see [`KittyImage::stored_bytes_for`]).
 pub(super) fn kitty_bytes(
@@ -2455,10 +2520,12 @@ impl App {
     /// images, and lets sixel be drawn. Answers to questions few did not
     /// ask change nothing. The answer about the blank picture is taken in
     /// before anything else, and goes nowhere else (see
-    /// [`App::on_store_reply`]); answers about files are taken in next (see
+    /// [`App::on_store_reply`]); then an error about a picture sent through
+    /// the terminal, which goes nowhere else either (see
+    /// [`App::on_refusal`]); answers about files are taken in next (see
     /// [`App::on_files_reply`]).
     pub(super) fn on_reply(&mut self, reply: &Reply) {
-        if self.on_store_reply(reply) {
+        if self.on_store_reply(reply) || self.on_refusal(reply) {
             return;
         }
         let im = &mut self.images;
@@ -2523,6 +2590,86 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Takes in the terminal's error about a kitty image, when `reply` is
+    /// one about a picture or a block's drawing whose pixels went through
+    /// the terminal (see [`App::refused`]), or about another tile of the
+    /// image it refused last, which changes nothing more; says whether it
+    /// was. An error about the file question's picture, or about an image
+    /// sent through files or held by nothing, is left to
+    /// [`App::on_files_reply`].
+    fn on_refusal(&mut self, reply: &Reply) -> bool {
+        let Reply::KittyGraphics(payload) = reply else {
+            return false;
+        };
+        let Some(answer) = kitty_reply(payload) else {
+            return false;
+        };
+        let im = &self.images;
+        let about_files = answer.id == KITTY_FILE_QUERY_ID
+            && matches!(im.file_question, FileQuestion::Asking { .. });
+        if answer.ok || about_files {
+            return false;
+        }
+        if im.refused.contains(&answer.id) {
+            return true;
+        }
+        let said = terminal_words(answer.message);
+        self.refused(answer.id, format!("the terminal refused it ({said})"))
+    }
+
+    /// The terminal refused kitty image `id`: the current view's block
+    /// drawing holding it, or its picture, whose pixels went through the
+    /// terminal, fails with `reason` (see [`BlockDrawings::refused`]). A
+    /// picture ready says why in its place, said once (see
+    /// [`App::say_image_failure`]), and is not drawn again while it is
+    /// wanted as it is; a picture kept on screen while another zoom is
+    /// drawn goes, the zoom asked laid out from now on, and why is said.
+    /// The tiles the terminal holds of it are deleted with the next frame.
+    /// Says whether one failed.
+    fn refused(&mut self, id: u32, reason: String) -> bool {
+        let current = self.current;
+        let im = &mut self.images;
+        let fv = &mut self.files[current];
+        if let Some(drawings) = fv.block_drawings_mut() {
+            let ids = drawings.ids().find(|ids| ids.contains(&id));
+            if let Some(ids) = ids
+                && drawings.refused(id, &reason, &mut im.deletes)
+            {
+                im.refused = ids;
+                self.dirty = true;
+                return true;
+            }
+        }
+        let Some((held, ids)) = fv.image.sent_directly(id) else {
+            return false;
+        };
+        im.refused = ids;
+        self.dirty = true;
+        match held {
+            Held::Ready => fv.image.fail_ready(reason, &mut im.deletes),
+            Held::Kept => {
+                // The rows a glide or a flash was set on belong to the size
+                // it showed at.
+                self.finish_scroll();
+                self.cancel_pulse();
+                let FileView {
+                    image: st, name, ..
+                } = &mut self.files[current];
+                let shown = st.drop_kept(&mut self.images.deletes);
+                let asked = st.zoom();
+                if st.said.as_ref() != Some(&reason) {
+                    let said = format!("Can't show {name}: {reason}");
+                    st.said = Some(reason);
+                    self.error(said);
+                }
+                if let Some(shown) = shown {
+                    self.refit_zoom(shown, asked);
+                }
+            }
+        }
+        true
     }
 
     /// Takes in the terminal's answer about the blank picture asked to hold
@@ -2597,7 +2744,11 @@ impl App {
     /// nothing. Any error answered about a picture sent from a file (its
     /// file left to the terminal), the first or any after it, sends
     /// pictures through the terminal for the rest of the session, and the
-    /// picture it names is drawn again (see [`App::redraw_directly`]).
+    /// picture it names is drawn again (see [`App::redraw_directly`]): an
+    /// error about an image the current view holds (one whose pixels went
+    /// through the terminal failed before it got here, see
+    /// [`App::on_refusal`]), or, while pictures go through files, about one
+    /// it no longer holds. Any other changes nothing.
     fn on_files_reply(&mut self, reply: &Reply) {
         let im = &mut self.images;
         let Some(files) = &im.files else {
@@ -2621,10 +2772,15 @@ impl App {
                     );
                     im.file_question_over(answer.ok && gone);
                 } else if !answer.ok {
+                    let files = files.clone();
                     // Every error counts, those that come after the first
                     // too: each names a picture the terminal never loaded.
-                    files.direct();
-                    self.redraw_directly(answer.id);
+                    if files.sending() == Sending::Files
+                        || self.holds_image(answer.id)
+                    {
+                        files.direct();
+                        self.redraw_directly(answer.id);
+                    }
                 }
             }
             Reply::DeviceAttributes(_) if asking.is_some() => {
@@ -3369,8 +3525,9 @@ impl App {
             fv.each_aside(&mut held);
         }
         // The blank picture the terminal was asked to hold, while its answer
-        // may still come.
+        // may still come; the image it refused last.
         in_use.extend(self.images.store_test().map(|id| id..id + 1));
+        in_use.push(self.images.refused.clone());
         in_use
     }
 
@@ -3817,6 +3974,16 @@ impl App {
             }
             (false, _) => image.drop_unsent_files(),
         }
+    }
+
+    /// Whether the current view's picture or one of its block drawings
+    /// holds kitty image `id`.
+    fn holds_image(&self, id: u32) -> bool {
+        let fv = self.file();
+        let mut ids = fv.image.ids().chain(
+            fv.block_drawings().into_iter().flat_map(BlockDrawings::ids),
+        );
+        ids.any(|ids| ids.contains(&id))
     }
 
     /// The terminal could not take image `id`'s pixels from a file (it
