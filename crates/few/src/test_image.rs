@@ -149,6 +149,15 @@ impl TestImage {
         }
     }
 
+    /// One drawn from vectors, as an SVG is, white: drawn at the size it
+    /// shows, however large.
+    pub(crate) fn drawn_from_vectors(size: (u32, u32)) -> Arc<TestImage> {
+        Arc::new(TestImage {
+            vector: true,
+            ..TestImage::plain(size, Pixels::White)
+        })
+    }
+
     /// One whose drawings decode it as `decoding` says, white: decoded
     /// whole (to be kept) or smaller.
     pub(crate) fn decoding(

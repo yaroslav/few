@@ -14,6 +14,14 @@
 //! picture does, its fit a screen of text rows: the cover on screen stays
 //! until it is drawn at the zoom asked, the line on top staying on top while
 //! the cover lies above it.
+//!
+//! A kitty terminal keeps the images few sends up to a total of bytes, and
+//! shows nothing for one past it: a step up stops where the picture, the
+//! cover, or the pages that can show at once would need more than it holds.
+//! Until it is asked, it is taken to hold the least such a terminal does;
+//! the first step past that asks it, once, whether it holds more, and waits
+//! for its answer (as does the first drawing that needs more, a size a
+//! picture or the pages open at included).
 
 use std::sync::Arc;
 
@@ -24,7 +32,7 @@ use few_doc::{
 use few_fmt_image::MAX_SIXEL_PIXELS;
 use few_graphics::Protocol;
 
-use super::images::{picture_block, render_px};
+use super::images::{kitty_bytes, picture_block, render_px};
 use super::marks::Spot;
 use super::pages::page_column;
 use super::{App, Stream};
@@ -126,6 +134,9 @@ struct Ladder {
     /// How it is fitted: as a picture, or as a page in the column its
     /// margins leave.
     fits: Fits,
+    /// The most bytes of kitty's images the terminal holds together, when
+    /// it draws kitty's.
+    store: Option<u64>,
 }
 
 /// How what a ladder sizes is fitted to the text.
@@ -133,8 +144,13 @@ struct Ladder {
 enum Fits {
     /// A picture ([`zoomed_fit`]).
     Picture,
-    /// A page among others, with these margins round it ([`page_fit`]).
-    Page(PageMargins),
+    /// A page among others, with these margins round it ([`page_fit`]), of
+    /// `count` pages shown over `text_rows` rows.
+    Page {
+        margins: PageMargins,
+        text_rows: u16,
+        count: u32,
+    },
     /// A book's cover, fitted to this many text rows ([`cover_fit`]).
     Cover(u16),
 }
@@ -150,7 +166,7 @@ impl Ladder {
             Fits::Picture => {
                 zoomed_fit(self.size, self.cell_px, self.width, scale, zoom)
             }
-            Fits::Page(margins) => page_fit(
+            Fits::Page { margins, .. } => page_fit(
                 self.size,
                 self.cell_px,
                 self.width,
@@ -220,6 +236,42 @@ impl Ladder {
     }
 
     /// Whether the picture may be shown at `zoom`, reached going up or
+    /// down: it can be drawn (see [`Ladder::drawable`]), and going up the
+    /// terminal has room for it (see [`Ladder::past_the_store`]).
+    fn allows(&self, zoom: ImageZoom, up: bool) -> bool {
+        self.drawable(zoom, up) && !(up && self.past_the_store(zoom))
+    }
+
+    /// Whether the picture at `zoom`, larger than the fit, takes more bytes
+    /// than kitty's terminal holds of images (never under another
+    /// protocol).
+    fn past_the_store(&self, zoom: ImageZoom) -> bool {
+        zoom != ImageZoom::Fit
+            && self.order(zoom) >= self.order(ImageZoom::Fit)
+            && self.store.is_some_and(|store| self.stored(zoom) > store)
+    }
+
+    /// The bytes kitty's terminal holds for the picture at `zoom`: four a
+    /// pixel of its drawing, padded to whole cells. For pages, those of the
+    /// page sized, times the most that show at once: as many as cover the
+    /// text rows and one more, where one ends and the next begins.
+    fn stored(&self, zoom: ImageZoom) -> u64 {
+        let fit = self.fit(zoom);
+        let one = kitty_bytes(fit, self.source.scalable(), self.cell_px);
+        let Fits::Page {
+            margins,
+            text_rows,
+            count,
+        } = self.fits
+        else {
+            return one;
+        };
+        let rows = fit.rows.saturating_add(2 * u32::from(margins.rows()));
+        let most = u32::from(text_rows).div_ceil(rows.max(1)) + 1;
+        one.saturating_mul(u64::from(most.min(count)))
+    }
+
+    /// Whether the picture can be shown at `zoom`, reached going up or
     /// down. The fit, where it opens, always: a page fitted to its column
     /// may show larger than any other stop. Smaller than the fit, either
     /// way, while it is at least one cell each way. Larger, going down
@@ -227,7 +279,7 @@ impl Ladder {
     /// while its columns fit the screen's count of them and the source
     /// draws what few would render for it, for sixel no larger than its
     /// encoder may hold.
-    fn allows(&self, zoom: ImageZoom, up: bool) -> bool {
+    fn drawable(&self, zoom: ImageZoom, up: bool) -> bool {
         if zoom == ImageZoom::Fit {
             return true;
         }
@@ -291,6 +343,7 @@ impl App {
             fit_scale: self.picture_scale(width),
             protocol: self.images.limiting_protocol(),
             fits: Fits::Picture,
+            store: self.images.kitty_store(),
         })
     }
 
@@ -300,6 +353,8 @@ impl App {
     /// page shows at the same percentage, in its own shape.
     fn page_ladder(&mut self) -> Option<Ladder> {
         let page = self.reference_page()?;
+        let count = self.file().paged.as_deref()?.book.units();
+        let text_rows = self.view_height();
         let opts = self.layout_opts();
         let scale = self.images.scale();
         Some(Ladder {
@@ -310,7 +365,12 @@ impl App {
             scale,
             fit_scale: scale,
             protocol: self.images.limiting_protocol(),
-            fits: Fits::Page(opts.page_margins),
+            fits: Fits::Page {
+                margins: opts.page_margins,
+                text_rows,
+                count,
+            },
+            store: self.images.kitty_store(),
         })
     }
 
@@ -329,6 +389,7 @@ impl App {
             fit_scale: scale,
             protocol: self.images.limiting_protocol(),
             fits: Fits::Cover(opts.page_margins.screen_rows()),
+            store: self.images.kitty_store(),
         })
     }
 
@@ -387,6 +448,10 @@ impl App {
     /// `+` and `-` take `count` steps (one without), stopping at the first
     /// one the picture can't take, which is said; `0` goes back to the size
     /// it opened at. A picture still arriving has no size yet: that is said.
+    /// A step up that only kitty's terminal has no room for asks it, once,
+    /// whether it holds more (see [`App::ask_the_store`]): the key waits
+    /// for its answer, then goes again from the zoom asked; meanwhile a
+    /// step up waits in its place (see [`App::zoom_waits`]).
     pub(super) fn zoom(&mut self, step: ZoomStep, count: Option<u64>) {
         if self.picture_arriving() {
             self.notice("The picture is still arriving");
@@ -395,6 +460,9 @@ impl App {
         let Some(ladder) = self.ladder() else {
             return;
         };
+        if self.zoom_waits(step, count) {
+            return;
+        }
         let from = self.file().image.zoom();
         let to = match step {
             ZoomStep::Reset => ImageZoom::Fit,
@@ -402,12 +470,22 @@ impl App {
                 let up = step == ZoomStep::In;
                 let mut at = from;
                 for _ in 0..count.unwrap_or(1).min(MOST_STEPS) {
-                    match ladder
-                        .next(at, up)
-                        .filter(|&zoom| ladder.allows(zoom, up))
-                    {
+                    let next = ladder.next(at, up);
+                    match next.filter(|&zoom| ladder.allows(zoom, up)) {
                         Some(next) => at = next,
                         None => {
+                            // Past the room kitty's terminal is known to
+                            // have, and no other limit: it may have more.
+                            if let Some(next) = next
+                                && up
+                                && ladder.drawable(next, up)
+                                && self.ask_the_store(
+                                    ladder.stored(next),
+                                    Some((step, count)),
+                                )
+                            {
+                                return;
+                            }
                             self.notice(if up {
                                 "Can't zoom in further"
                             } else {

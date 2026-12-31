@@ -141,3 +141,29 @@ fn a_picture_whose_drawing_fails_becomes_its_line_saying_why() {
         (rows.iter().position(|r| r.starts_with("[image: Damaged"))).unwrap();
     assert_eq!(rows[line + 2], "After.", "{rows:#?}");
 }
+
+#[test]
+fn a_picture_the_terminal_has_no_room_for_says_so_and_draws_once_it_has() {
+    // The page draws the picture 200×100 px, 20×5 cells of 10×20 px: 80,000
+    // bytes.
+    let dir = Dir::new("html-pictures-room");
+    let mut a = page(
+        &dir,
+        QUOTED,
+        (40, 16),
+        Graphics::Known(Some(Protocol::Kitty)),
+    );
+    a.set_store(79_999, (1, 1));
+    assert_eq!(draw_all(&mut a), 0);
+    let rows = text_rows(&mut a);
+    // Cut at the picture's 20 columns, beside the quote's bar.
+    assert!(
+        rows.iter().any(|r| r == "│ [the terminal has n…"),
+        "{rows:#?}"
+    );
+    // It is still the page's picture, not turned into its line for good.
+    a.set_store(80_000, (1, 1));
+    assert_eq!(draw_all(&mut a), 1);
+    let rows = text_rows(&mut a);
+    assert!(!rows.iter().any(|r| r.contains("[the")), "{rows:#?}");
+}

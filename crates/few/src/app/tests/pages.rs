@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use ratatui_core::style::Color;
 
 use super::anim::{fake_clock, now, tick};
-use super::images::shown_with;
+use super::images::{refusal, reply, shown_with};
 use super::*;
 use crate::test_image::{TestImage, pages_view};
 
@@ -26,11 +26,21 @@ fn pages(n: usize) -> Vec<Arc<TestImage>> {
 /// `doc.pdf` of `pages` at 40×24 (23 text rows), no scrollbar, drawn as
 /// `protocol` draws.
 fn showing(pages: &[Arc<TestImage>], protocol: Option<Protocol>) -> App {
+    showing_in(pages, protocol, (40, 24))
+}
+
+/// `doc.pdf` of `pages` in a window `size` large, no scrollbar, drawn as
+/// `protocol` draws.
+fn showing_in(
+    pages: &[Arc<TestImage>],
+    protocol: Option<Protocol>,
+    size: (u16, u16),
+) -> App {
     let opts = Options {
         scrollbar: false,
         ..opts_for(Preset::Default)
     };
-    let a = App::new(vec![pages_view("doc.pdf", pages)], opts, (40, 24));
+    let a = App::new(vec![pages_view("doc.pdf", pages)], opts, size);
     shown_with(protocol, a)
 }
 
@@ -275,7 +285,7 @@ proptest! {
                         a.page_ids_sent().into_iter().flatten().collect();
                     prop_assert_eq!(&kept, &ids);
                     // Each page drawn is placed over the cells it is laid out
-                    // in (one image of a page at most 297 cells either way),
+                    // in (one image of a page a single tile),
                     // and each of its cells names a cell of that placement.
                     let o = a.layout_opts();
                     let fit = page_fit(
@@ -288,7 +298,9 @@ proptest! {
                     );
                     for id in drawn {
                         let over = held[&id];
-                        if KittyImage::ids_for(fit.cols, fit.rows) == 1 {
+                        let cell = o.cell_px;
+                        if KittyImage::ids_for(fit.cols, fit.rows, cell) == 1
+                        {
                             prop_assert_eq!(
                                 over,
                                 Some((fit.cols, fit.rows)),
@@ -380,4 +392,203 @@ fn iterm2_and_sixel_hold_pages_ahead_only_within_their_bytes() {
         a.set_held_page_bytes(5 * page_bytes);
         assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4, 5], "{protocol:?}");
     }
+}
+
+#[test]
+fn kitty_pages_ahead_stay_within_the_store_and_a_page_past_it_says_so() {
+    // Each page is drawn 360×90 px and stored padded to its 36×5 cells of
+    // 10×20 px, 360×100 px: 144,000 bytes. Pages 1 to 4 show.
+    const PAGE: u64 = 144_000;
+    let stack = pages(8);
+    let mut a = showing(&stack, Some(Protocol::Kitty));
+    a.set_store(4 * PAGE, (1, 1));
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4]);
+    assert_eq!(a.page_drawings().len(), 4);
+
+    // Room for three: page 4, on screen, is never drawn, and says why on
+    // its row on screen.
+    let stack = pages(8);
+    let mut a = showing(&stack, Some(Protocol::Kitty));
+    a.set_store(3 * PAGE, (1, 1));
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    // Cut at the 36 columns of the pages' column.
+    let f = frame(&mut a);
+    assert_eq!(
+        row_text(&f, 22).trim(),
+        "[page 4 — the terminal has no room …"
+    );
+    assert_eq!(ids_drawn(&f).len(), 3);
+    assert_eq!(stack[3].renders(), 0);
+
+    // Scrolled a page down, pages 2 to 5 show: page 4 has room now and is
+    // drawn, and page 5 has none.
+    press(&mut a, "7j");
+    assert_eq!(draw_all(&mut a, &stack), [4]);
+    let f = frame(&mut a);
+    assert_eq!(
+        row_text(&f, 22).trim(),
+        "[page 5 — the terminal has no room …"
+    );
+    assert_eq!(ids_drawn(&f).len(), 3);
+}
+
+#[test]
+fn a_page_the_terminal_refuses_says_why_in_its_place() {
+    // At 64 columns each page fills the 60 its margins leave, 600×150 px,
+    // 8 rows, 10 with its margins: page 2's box is rows 11 to 18, and page
+    // 3's starts on row 21.
+    let stack = pages(3);
+    let mut a = showing_in(&stack, Some(Protocol::Kitty), (64, 24));
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let f = frame(&mut a);
+    let page_2 = id_of(&f, 2, 11).expect("page 2 drawn");
+    let others: BTreeSet<u32> = ids_drawn(&f)
+        .into_iter()
+        .filter(|&id| id != page_2)
+        .collect();
+    assert_eq!(others.len(), 2, "{others:?}");
+
+    feed(&mut a, [refusal(page_2, "ENOMEM: out of memory")]);
+    let f = frame(&mut a);
+    // Said in the middle row of its box, 11 + (8 - 1) / 2.
+    assert_eq!(
+        row_text(&f, 14).trim(),
+        "[page 2 — the terminal refused it (ENOMEM: out of memory)]"
+    );
+    assert!(holding(&f).contains(&("a=d,d=I", page_2, None)));
+    assert_eq!(ids_drawn(&f), others, "pages 1 and 3 drawn");
+    assert!(a.take_decode().is_none(), "drawn again");
+    assert_eq!(stack[1].renders(), 1);
+    assert!(
+        !status(&mut a).contains("refused"),
+        "said in its place only"
+    );
+}
+
+#[test]
+fn a_screen_of_drawn_pages_past_the_store_drops_one_never_holding_more() {
+    // At 40×22, 21 text rows: three pages of 7 rows show. Each is stored
+    // padded to its 36×5 cells of 10×20 px, 360×100 px: 144,000 bytes; the
+    // terminal holds three.
+    const PAGE: u64 = 144_000;
+    const STORE: u64 = 3 * PAGE;
+    let stack = pages(8);
+    let mut a = showing_in(&stack, Some(Protocol::Kitty), (40, 22));
+    a.set_store(STORE, (1, 1));
+    // The images the terminal holds, as the frames leave it.
+    let mut held: BTreeSet<u32> = BTreeSet::new();
+    let mut drawn_within = |a: &mut App| {
+        let mut drawn = Vec::new();
+        loop {
+            let f = frame(a);
+            for (what, id, _) in holding(&f) {
+                match what {
+                    "a=T" => assert!(held.insert(id), "{id} sent again"),
+                    "a=d,d=I" => assert!(held.remove(&id), "{id} not held"),
+                    _ => {}
+                }
+            }
+            // Every page is one image.
+            let shown = ids_drawn(&f).len() as u64;
+            assert!(shown * PAGE <= STORE, "{shown} pages shown");
+            assert!(held.len() as u64 * PAGE <= STORE, "{held:?} held");
+            match decode_page(a, &stack) {
+                Some(page) => drawn.push(page),
+                None => return (drawn, f),
+            }
+        }
+    };
+    assert_eq!(drawn_within(&mut a).0, [1, 2, 3]);
+    // A page down: pages 2 to 4 show, page 1 goes.
+    press(&mut a, "7j");
+    assert_eq!(drawn_within(&mut a).0, [4]);
+    // Two rows up, the screen shows the document's rows 5 to 25: page 1's
+    // last row (its picture on rows 1 to 5), pages 2 and 3, and page 4's
+    // first four (its picture on rows 22 to 26). Taken top to bottom,
+    // page 1, new, has room, and page 4, drawn, has none: it says so in
+    // the middle of its rows on screen, 17 to 20, so on 17 + (4 - 1) / 2.
+    press(&mut a, "2k");
+    let (drawn, f) = drawn_within(&mut a);
+    assert_eq!(drawn, [1]);
+    assert_eq!(
+        row_text(&f, 18).trim(),
+        "[page 4 — the terminal has no room …"
+    );
+    assert_eq!(ids_drawn(&f).len(), 3);
+}
+
+/// The terminal's answer about kitty image `id`: `OK`, or why not.
+fn answer(id: u32, said: &str) -> AppEvent {
+    reply(Reply::KittyGraphics(format!("i={id};{said}").into_bytes()))
+}
+
+/// The id of the one blank picture the terminal was asked to hold since it
+/// was last looked at, 600×300 px.
+fn store_asked(a: &mut App) -> u32 {
+    let asked = a.take_probe().expect("the terminal is asked");
+    let asked = String::from_utf8_lossy(&asked);
+    let commands: Vec<&str> = asked.split("\x1b_G").skip(1).collect();
+    let [command] = commands[..] else {
+        panic!("{asked:?}");
+    };
+    let size = (key(command, "a"), key(command, "s"), key(command, "v"));
+    assert_eq!(size, (Some("t"), Some("600"), Some("300")), "{command}");
+    key(command, "i").unwrap().parse().unwrap()
+}
+
+#[test]
+fn kitty_pages_past_what_the_terminal_holds_ask_it_and_wait_blank() {
+    // Each page is drawn 360×90 px and stored padded to its 36×5 cells of
+    // 10×20 px, 360×100 px: 144,000 bytes. Pages 1 to 4 show, 576,000
+    // bytes. The terminal is asked with a blank picture 600×300 px large,
+    // 720,000 bytes.
+    const PAGE: u64 = 144_000;
+    let opened = |small: u64| {
+        let stack = pages(8);
+        let mut a = showing(&stack, Some(Protocol::Kitty));
+        a.set_store(small, (600, 300));
+        fake_clock(&mut a);
+        (a, stack)
+    };
+    let page_4 = |a: &mut App| row_text(&frame(a), 22).trim().to_owned();
+    let no_room = "[page 4 — the terminal has no room …";
+
+    // Held whole: nothing is asked.
+    let (mut a, stack) = opened(4 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3, 4]);
+    assert_eq!(a.take_probe(), None);
+
+    // Room for three until it is asked: it is asked at once, and page 4
+    // waits, blank, saying nothing. It holds that much: page 4 is drawn.
+    let (mut a, stack) = opened(3 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let test = store_asked(&mut a);
+    assert_eq!(page_4(&mut a), "");
+    assert_eq!(stack[3].renders(), 0);
+    assert_eq!(a.message(), None);
+    // Page 5 follows, ahead: five pages are within the 720,000.
+    feed(&mut a, [answer(test, "OK")]);
+    assert_eq!(draw_all(&mut a, &stack), [4, 5]);
+    assert_eq!(ids_drawn(&frame(&mut a)).len(), 4);
+    assert_eq!(a.take_probe(), None);
+
+    // It doesn't: page 4 says so in its place.
+    let (mut a, stack) = opened(3 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let test = store_asked(&mut a);
+    feed(&mut a, [answer(test, "ENOMEM: out of memory")]);
+    assert_eq!(draw_all(&mut a, &stack), []);
+    assert_eq!(page_4(&mut a), no_room);
+    assert_eq!(ids_drawn(&frame(&mut a)).len(), 3);
+
+    // No answer in time: the same; a yes that comes later draws it.
+    let (mut a, stack) = opened(3 * PAGE);
+    assert_eq!(draw_all(&mut a, &stack), [1, 2, 3]);
+    let test = store_asked(&mut a);
+    tick(&mut a, now() + Duration::from_millis(2_000));
+    assert_eq!(draw_all(&mut a, &stack), []);
+    assert_eq!(page_4(&mut a), no_room);
+    feed(&mut a, [answer(test, "OK")]);
+    assert_eq!(draw_all(&mut a, &stack), [4, 5]);
+    assert_eq!(ids_drawn(&frame(&mut a)).len(), 4);
 }

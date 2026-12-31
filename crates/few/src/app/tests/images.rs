@@ -551,3 +551,75 @@ pub(super) fn shown_picture(f: &Frame) -> &Picture {
 
 /// Sixel graphics.
 const SIXEL: Option<Protocol> = Some(Protocol::Sixel);
+
+// ---- refusals ----
+
+/// The terminal answers an error about kitty image `id`.
+pub(super) fn refusal(id: u32, message: &str) -> AppEvent {
+    reply(Reply::KittyGraphics(
+        format!("i={id};{message}").into_bytes(),
+    ))
+}
+
+/// Whether one of `f`'s text rows says `said`, and nothing else.
+pub(super) fn says(f: &Frame, said: &str) -> bool {
+    (0..f.height() - 1).any(|y| row_text(f, y).trim() == said)
+}
+
+#[test]
+fn a_picture_the_terminal_refuses_says_why_in_its_place() {
+    use super::pages::ids_drawn;
+    // 100×50 px in 10×20 px cells: 10 columns by 3 rows, one image.
+    let (image, view) = picture((100, 50));
+    let mut a = kitty_app(vec![view], (80, 10));
+    frame(&mut a);
+    decode(&mut a);
+    let f = frame(&mut a);
+    let ids = ids_drawn(&f);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let id = *ids.first().unwrap();
+
+    // An error about an image nothing holds changes nothing.
+    feed(&mut a, [refusal(id + 100, "ENOENT: no such image")]);
+    let f = frame(&mut a);
+    assert_eq!(ids_drawn(&f), ids);
+    assert!(f.graphics.is_empty());
+    assert_eq!(a.message(), None);
+
+    // Refused: its place says why, its tiles go, and it is said once.
+    feed(&mut a, [refusal(id, "ENOMEM: out of memory")]);
+    let f = frame(&mut a);
+    let why = "the terminal refused it (ENOMEM: out of memory)";
+    assert!(says(&f, &format!("[image: pic.png — {why}]")));
+    assert!(ids_drawn(&f).is_empty());
+    let deleted = format!("\x1b_Ga=d,d=I,i={id},");
+    assert!(graphics(&f).iter().any(|g| starts(g, &deleted)));
+    assert_eq!(a.message(), Some(&*format!("Can't show pic.png: {why}")));
+    assert!(a.take_decode().is_none(), "drawn again");
+    assert_eq!(image.renders(), 1);
+    press(&mut a, "j");
+    let f = frame(&mut a);
+    assert!(says(&f, &format!("[image: pic.png — {why}]")));
+    assert_eq!(a.message(), None);
+    assert!(f.graphics.is_empty());
+
+    // Refused while it shows on as the size `+` asked is drawn: it goes,
+    // why is said, and the size asked shows once drawn.
+    let (_, view) = picture((100, 50));
+    let mut a = kitty_app(vec![view], (80, 10));
+    frame(&mut a);
+    decode(&mut a);
+    let ids = ids_drawn(&frame(&mut a));
+    let id = *ids.first().unwrap();
+    press(&mut a, "+");
+    assert_eq!(ids_drawn(&frame(&mut a)), ids, "it shows on");
+    feed(&mut a, [refusal(id, "ENOMEM: out of memory")]);
+    let f = frame(&mut a);
+    assert!(ids_drawn(&f).is_empty());
+    assert!(graphics(&f).iter().any(|g| starts(g, &deleted)));
+    assert_eq!(a.message(), Some(&*format!("Can't show pic.png: {why}")));
+    decode(&mut a);
+    let now = ids_drawn(&frame(&mut a));
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert!(!now.contains(&id));
+}

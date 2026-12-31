@@ -14,6 +14,13 @@
 - Installing with mise, from the Releases page:
   `mise use -g github:yaroslav/few`.
 
+### Fixed
+
+- Zooming far into a picture or a document's pages in kitty, Ghostty and
+  other kitty terminals showed a black screen; the zoom now stops where the
+  terminal runs out of room, saying it can't zoom in further. A picture or
+  page the terminal refuses anyway says so in its place.
+
 ## [0.1.1] - 2026-12-08
 
 ### Added

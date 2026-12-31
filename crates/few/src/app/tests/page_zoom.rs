@@ -262,3 +262,57 @@ fn scanned_pages_are_decoded_whole_once_zoomed_and_drawn_from_that() {
     assert_eq!(drawn(&mut a), 1);
     assert_eq!(tries(), (3, 1));
 }
+
+/// `doc.pdf` of `count` pages of 400×100 px drawn from their vectors, so
+/// at the size shown, at 40×24 (23 text rows) in a kitty terminal with
+/// 10×20 px cells, taken to hold 1,000,000 bytes of pictures and asked
+/// with a blank picture of four bytes, which no step fits.
+fn holding(count: usize) -> (App, Vec<Arc<TestImage>>) {
+    let pages: Vec<_> = (0..count)
+        .map(|_| TestImage::drawn_from_vectors((400, 100)))
+        .collect();
+    let opts = Options {
+        scrollbar: false,
+        animation: false,
+        ..opts_for(Preset::Default)
+    };
+    let app = App::new(vec![pages_view("doc.pdf", &pages)], opts, (40, 24));
+    let mut a = shown_with(Some(Protocol::Kitty), app);
+    a.set_store(1_000_000, (1, 1));
+    (a, pages)
+}
+
+#[test]
+fn a_page_zoom_stops_where_two_pages_at_a_break_no_longer_fit() {
+    // A page is stored padded to its cells. At 100%, 40×5 cells, 400×100 px
+    // (160,000 bytes), in 7 rows with its margins: at most
+    // ceil(23 / 7) + 1 = 5 pages show, 800,000. At 110%, 44×6 cells,
+    // 440×120 px (211,200), in 8 rows: 4 pages, 844,800. At 125%, 50×7
+    // cells, 500×140 px (280,000), in 9 rows: 4 pages, 1,120,000.
+    let (mut a, _) = holding(8);
+    drawn(&mut a);
+    for percent in [100, 110] {
+        press(&mut a, "+");
+        assert_eq!(a.message(), None, "{percent}%");
+        assert_eq!(zoom_of(&a), ImageZoom::Percent(percent));
+        drawn(&mut a);
+    }
+    press(&mut a, "+");
+    assert_eq!(a.message(), Some("Can't zoom in further"));
+    assert_eq!(zoom_of(&a), ImageZoom::Percent(110));
+    assert!(!row_text(&frame(&mut a), 3).contains("no room"));
+
+    // Of two pages, no more than two show. At 150%, 60×8 cells, 600×160 px
+    // (384,000): 768,000. At 175%, 70×9 cells, 700×180 px (504,000):
+    // 1,008,000.
+    let (mut a, _) = holding(2);
+    drawn(&mut a);
+    for percent in [100, 110, 125, 150] {
+        press(&mut a, "+");
+        assert_eq!(a.message(), None, "{percent}%");
+        assert_eq!(zoom_of(&a), ImageZoom::Percent(percent));
+        drawn(&mut a);
+    }
+    press(&mut a, "+");
+    assert_eq!(a.message(), Some("Can't zoom in further"));
+}

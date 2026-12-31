@@ -45,7 +45,9 @@ it:
     then it sharpens in place a moment later; elsewhere, and for an animated
     picture or a thin banner a few rows tall, the old size stays until the new
     one shows. The status row shows the zoom (`· 150% ·`) only when not at the
-    start.
+    start. Then `few drawing.svg` (any SVG) and `+` until it stops: in Rex,
+    Ghostty and kitty it stops with `Can't zoom in further`, the picture
+    still showing, never a black screen.
 13. Tables, with the samples in
     `crates/formats/few-fmt-csv/tests/fixtures/`:
     - `few simple.csv`: the cells in columns, a dim `│` between them, the

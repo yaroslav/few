@@ -2,9 +2,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use few_doc::{AnimationFrame, Loops, RgbaImage};
 use few_graphics::{
-    KittyError, KittyImage, KittyReply, RawPixels, SendError, Transfer,
-    kitty_delete, kitty_file_query, kitty_query, kitty_query_ok, kitty_reply,
-    kitty_transmit, tmux_wrap,
+    KittyError, KittyImage, KittyReply, MAX_SIDE_PX, RawPixels, SendError,
+    Transfer, kitty_delete, kitty_file_query, kitty_query, kitty_query_ok,
+    kitty_reply, kitty_store_query, kitty_transmit, tmux_wrap,
 };
 use flate2::read::ZlibDecoder;
 use proptest::prelude::*;
@@ -57,6 +57,17 @@ fn commands(bytes: &[u8]) -> Vec<&[u8]> {
 /// Reads a transmitted image back: control keys of the first command (without
 /// `m`), the inflated pixels, and the payload size of every chunk.
 fn read_back(bytes: &[u8]) -> (String, Vec<u8>, Vec<usize>) {
+    let (keys, compressed, sizes) = payload(bytes);
+    let mut pixels = Vec::new();
+    ZlibDecoder::new(&compressed[..])
+        .read_to_end(&mut pixels)
+        .expect("valid zlib");
+    (keys, pixels, sizes)
+}
+
+/// A transmitted image's control keys of the first command (without `m`),
+/// its zlib data, and the payload size of every chunk.
+fn payload(bytes: &[u8]) -> (String, Vec<u8>, Vec<usize>) {
     let cmds = commands(bytes);
     let mut b64 = Vec::new();
     let mut sizes = Vec::new();
@@ -85,11 +96,7 @@ fn read_back(bytes: &[u8]) -> (String, Vec<u8>, Vec<usize>) {
         b64.extend_from_slice(payload);
     }
     let compressed = STANDARD.decode(&b64).expect("valid base64");
-    let mut pixels = Vec::new();
-    ZlibDecoder::new(&compressed[..])
-        .read_to_end(&mut pixels)
-        .expect("valid zlib");
-    (first_keys, pixels, sizes)
+    (first_keys, compressed, sizes)
 }
 
 #[test]
@@ -567,4 +574,183 @@ fn a_moving_picture_s_frames_follow_it_and_play_as_often_as_the_file_says() {
         .unwrap()
         .through_tmux();
     assert_eq!(through.stop_at(3), tmux_wrap(&kitty.stop_at(3)));
+}
+
+// ---- what a terminal takes ----
+
+/// The size of each tile's pixels, as its file is asked for.
+fn tile_sizes(
+    img: &RgbaImage,
+    shown: (u32, u32),
+    cell: (u16, u16),
+    cols: u16,
+    rows: u32,
+) -> (KittyImage, Vec<(u32, u32)>) {
+    let mut sizes = Vec::new();
+    let mut write = |px: &RawPixels<'_>| {
+        sizes.push(px.size());
+        Ok(b"/f".to_vec())
+    };
+    let kitty = KittyImage::scaled_by(
+        1,
+        img,
+        shown,
+        cell,
+        cols,
+        rows,
+        Transfer::Files(&mut write),
+    )
+    .unwrap();
+    (kitty, sizes)
+}
+
+/// The most pixels a picture of the tiling test is drawn with: enough for
+/// several tiles each way once it shows larger, few enough to allocate.
+const MOST_DRAWN: u64 = 4_000_000;
+
+/// A drawing of `wanted` (width, height) pixels made smaller, a whole
+/// number of times, until it has no more than [`MOST_DRAWN`] pixels.
+fn within_most_drawn(wanted: (u32, u32)) -> (u32, u32) {
+    let at = |k: u32| ((wanted.0 / k).max(1), (wanted.1 / k).max(1));
+    let pixels = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+    let k = (1..).find(|&k| pixels(at(k)) <= MOST_DRAWN).unwrap();
+    at(k)
+}
+
+proptest! {
+    /// Whatever the cells, the picture and how much larger it shows, no
+    /// tile is wider or taller than 10,000 px, there are as many tiles as
+    /// `ids_for` says, their bytes add up to `stored_bytes`, and every
+    /// cell names the tile holding it, across rows of tiles as along them.
+    #[test]
+    fn no_tile_passes_ten_thousand_pixels_and_every_cell_names_its_own(
+        cell in (1u16..60, 1u16..80),
+        cols in 1u16..900,
+        rows in 1u32..900,
+        // The picture as a share of what shows, in hundredths, before it is
+        // drawn smaller to keep its pixels few.
+        share in 1u32..=100,
+    ) {
+        let shown = (
+            u32::from(cols) * u32::from(cell.0),
+            rows * u32::from(cell.1),
+        );
+        let drawn = within_most_drawn((
+            (shown.0 * share / 100).max(1),
+            (shown.1 * share / 100).max(1),
+        ));
+        // Never touched: the files are asked for their sizes alone.
+        let pixels = vec![0; drawn.0 as usize * drawn.1 as usize * 4];
+        let img = image(drawn.0, drawn.1, pixels);
+        let (kitty, sizes) = tile_sizes(&img, shown, cell, cols, rows);
+        prop_assert!(
+            sizes.iter().all(|&(w, h)| w <= 10_000 && h <= 10_000),
+            "{sizes:?}"
+        );
+        prop_assert_eq!(MAX_SIDE_PX, 10_000);
+        let ids = KittyImage::ids_for(cols, rows, cell);
+        prop_assert_eq!(sizes.len(), ids as usize);
+        let held: u64 = sizes
+            .iter()
+            .map(|&(w, h)| u64::from(w) * u64::from(h) * 4)
+            .sum();
+        prop_assert_eq!(held, kitty.stored_bytes());
+        prop_assert_eq!(
+            held,
+            KittyImage::stored_bytes_for(drawn, shown, cell, cols, rows)
+        );
+        // The tiles lie row by row, each as large as its command says.
+        let (mut x, mut y) = (0u32, 0u32);
+        for send in kitty.transmit() {
+            let (keys, _) = one_command(send);
+            let [id, c, r] = ["i", "c", "r"]
+                .map(|name| key(&keys, name).parse::<u32>().unwrap());
+            let colour = Color::Rgb(0, (id >> 8) as u8, id as u8);
+            for row in [y, y + r / 2, y + r - 1] {
+                for col in [x, x + c / 2, x + c - 1] {
+                    let got = kitty.cell(row, col as u16).1;
+                    prop_assert_eq!(got, colour, "cell {},{}", row, col);
+                }
+            }
+            x += c;
+            if x == u32::from(cols) {
+                (x, y) = (0, y + r);
+            }
+        }
+        prop_assert_eq!((x, y), (0, rows));
+    }
+}
+
+#[test]
+fn tiles_of_tall_cells_hold_fewer_rows_than_can_be_named() {
+    // Cells of 17×37 px: 10,000 px hold 588 columns, of which 297 can be
+    // named, and 270 rows. A tile of 270 rows is 9,990 px tall.
+    assert_eq!(KittyImage::tile_cells((17, 37)), (297, 270));
+    // Cells of 10×20 px leave all 297 either way; a cell past 10,000 px
+    // still gets a tile of one.
+    assert_eq!(KittyImage::tile_cells((10, 20)), (297, 297));
+    assert_eq!(KittyImage::tile_cells((20_000, 100)), (1, 100));
+    // 10,032 px square: 591 columns (590 are 10,030 px) and 272 rows (271
+    // are 10,027 px), two tiles across and two down.
+    assert_eq!(KittyImage::ids_for(591, 272, (17, 37)), 4);
+    let img = image(10_032, 10_032, vec![0; 10_032 * 10_032 * 4]);
+    let (kitty, sizes) =
+        tile_sizes(&img, (10_032, 10_032), (17, 37), 591, 272);
+    // 297 columns are 5,049 px and the other 294 are 4,998; 270 rows are
+    // 9,990 px and the other 2 are 74.
+    assert_eq!(sizes, [(5049, 9990), (4998, 9990), (5049, 74), (4998, 74)]);
+    // 10,047 × 10,064 px of cells, four bytes each.
+    assert_eq!(kitty.stored_bytes(), 404_452_032);
+    assert_eq!(
+        KittyImage::stored_bytes_for(
+            (10_032, 10_032),
+            (10_032, 10_032),
+            (17, 37),
+            591,
+            272
+        ),
+        404_452_032
+    );
+}
+
+#[test]
+fn the_store_question_is_a_blank_picture_of_exactly_its_size() {
+    // 10,000 × 8,000 px of RGBA: 320,000,000 bytes, every one zero, read
+    // a piece at a time (the decoder checks the Adler-32 at the end).
+    let q = kitty_store_query(42, (10_000, 8_000));
+    let (keys, compressed, sizes) = payload(&q);
+    assert_eq!(key(&keys, "a"), "t");
+    assert_eq!(key(&keys, "f"), "32");
+    assert_eq!(key(&keys, "o"), "z");
+    assert_eq!(key(&keys, "i"), "42");
+    assert_eq!(key(&keys, "q"), "0");
+    assert_eq!((key(&keys, "s"), key(&keys, "v")), ("10000", "8000"));
+    let mut z = ZlibDecoder::new(&compressed[..]);
+    let (mut piece, zeros) = (vec![0; 64 << 10], vec![0; 64 << 10]);
+    let mut len: u64 = 0;
+    loop {
+        let read = z.read(&mut piece).expect("valid zlib");
+        if read == 0 {
+            break;
+        }
+        assert!(piece[..read] == zeros[..read], "not zeros near {len}");
+        len += read as u64;
+    }
+    assert_eq!(len, 320_000_000);
+    assert!(sizes.iter().all(|&n| n <= 4096));
+    // A size that is no whole number of the repeated piece.
+    let (_, back, _) = read_back(&kitty_store_query(7, (333, 77)));
+    assert_eq!(back.len(), 333 * 77 * 4);
+    assert!(back.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn a_tile_sent_directly_asks_for_errors_only() {
+    // q=1: the terminal says nothing for OK, and names a refusal.
+    let img = image(20, 40, noise(20 * 40 * 4, 3));
+    let kitty = KittyImage::new(3, &img, (10, 20), 2, 2).unwrap();
+    let (keys, _, _) = read_back(kitty.transmit().next().unwrap());
+    assert_eq!(key(&keys, "q"), "1");
+    let (keys, _, _) = read_back(&kitty_transmit(3, &img, 2, 2).unwrap());
+    assert_eq!(key(&keys, "q"), "1");
 }

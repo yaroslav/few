@@ -42,7 +42,7 @@ use crate::ui::{ImageLook, ImageRows, draw_page, draw_unshown_part};
 /// A document of pages, as its view shows it: what each page near the
 /// screen is drawn as.
 pub(crate) struct PagesView {
-    book: Arc<dyn Book>,
+    pub(super) book: Arc<dyn Book>,
     /// The text read from the pages, which a search of the pages goes
     /// through: its matches are places in it.
     pub(super) text: Arc<dyn Document>,
@@ -312,7 +312,7 @@ fn placed_stand_in(
     wanted: &DrawingWanted,
     fit: &ImageFit,
 ) -> Option<usize> {
-    if !one_kitty_image(fit.cols, fit.rows) {
+    if !one_kitty_image(fit.cols, fit.rows, wanted.cell_px) {
         return None;
     }
     let stands_in = |d: &BlockDrawing| {
@@ -702,7 +702,8 @@ impl App {
         let drawing = self.images.drawing();
         let protocol = drawing.protocol();
         let cell_px = self.images.cell_px();
-        let budget = self.images.page_bytes;
+        let budget = self.images.plan_budget();
+        let room = self.images.kitty_room();
         let files = (self.images.files.as_ref())
             .is_some_and(|f| f.sending() == Sending::Files);
         let travel = self.travel;
@@ -773,13 +774,18 @@ impl App {
         };
         pages
             .drawings
-            .plan(rows, opts, around, doc, protocol, files, budget);
+            .plan(rows, opts, around, doc, protocol, budget);
+        // A page the terminal may have room for, asked, waits for its
+        // answer.
+        let mut needs = None;
         if let Some(protocol) = protocol {
-            pages.drawings.use_planned(
+            needs = pages.drawings.use_planned(
                 protocol,
                 cell_px,
                 |page| hit_on(page).map(|h| (h.number, Arc::clone(&h.rects))),
                 &reading,
+                room,
+                &mut self.images.deletes,
             );
             // A zoom laid out at once: until every page on screen is drawn
             // at it, each shows a drawing of another size placed anew over
@@ -942,6 +948,12 @@ impl App {
             }
         }
 
+        // Pages the terminal may have room for: it is asked, once, and they
+        // wait, blank, for its answer (with no question to ask, they say
+        // they have no room from the next frame on).
+        if let Some(needs) = needs {
+            self.ask_the_store(needs, None);
+        }
         // One job at a time: a page on screen whose drawing waits for its
         // files first, then the first page planned not drawn yet.
         let Some(protocol) = protocol else {
