@@ -10,6 +10,7 @@ bench = false
 
 [dependencies]
 fast_image_resize.workspace = true
+filtra.workspace = true
 flate2.workspace = true
 gif.workspace = true
 hayro-jpeg2000.workspace = true

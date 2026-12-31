@@ -7,8 +7,8 @@
 //! Besides `alice.djvu` and `made.djvu` (see `djvu.rs`), `huck.djvu` is page
 //! 39 of the Internet Archive's adventuresofhuck00twai.djvu (Adventures of
 //! Huckleberry Finn, 1891, New York Public Library, not in copyright): a scan
-//! whose mask djvu-rs draws a few per cent too wide at any size but the
-//! page's own. Cut with DjVuLibre 3.5.30:
+//! whose letters djvu-rs draws heavier at any size but the page's own. Cut
+//! with DjVuLibre 3.5.30:
 //!
 //! ```sh
 //! base=https://archive.org/download/adventuresofhuck00twai
@@ -39,8 +39,8 @@ const MOST_MEAN: f64 = 0.2;
 /// the two shrink the page each its own way, so they differ by a few levels
 /// along every edge (1.2 to 2.2 on alice's and huck's pages, as few draws a
 /// mask whole and brings it down), while djvu-rs's own drawing of a mask at
-/// that size, its letters run into blots or put a few per cent off, differs
-/// by tens (23 on huck's page).
+/// that size, its letters run into blots, differs by several times that
+/// (7.5 to 15 on those pages).
 const MOST_MEAN_SMALL: f64 = 6.0;
 
 /// The share of a page's size few is asked to draw it at when it fits a

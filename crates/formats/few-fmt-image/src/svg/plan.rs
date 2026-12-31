@@ -1,21 +1,25 @@
 //! What drawing an SVG takes at a size, worked out once from its parsed
 //! document: the work its shapes, layers and filters do, and the memory
-//! resvg holds for its layers, filter results and pattern tiles while it
+//! resvg holds for its layers, filter images and pattern tiles while it
 //! draws. Both follow the size drawn, so one walk of the document answers
 //! for any size, with passes over flat lists that allocate nothing: cheap
 //! enough to ask at every step of a zoom.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use resvg::tiny_skia::{NonZeroRect, Rect, Transform};
-use resvg::usvg::{self, filter::Kind};
+use resvg::usvg::{
+    self,
+    filtra_types::{Input, Node, Primitive},
+};
 
 /// The work a drawing may take, in the units of [`Cost::work`], whatever
 /// its size: about what the costliest kinds of drawing do in 4 seconds,
 /// half the time a drawing is waited for. Measured on an Apple silicon
-/// laptop with resvg optimised, a unit took at most about 4 ns (blurs
-/// drawn as boxes over 16 megapixels; other kinds take less).
+/// laptop with resvg optimised, a unit took at most about 4 ns (a blur
+/// of a deviation just under 2 pixels over 23 megapixels; other kinds
+/// take less).
 pub(super) const WORK_BUDGET: f64 = 1.0e9;
 
 /// The work painting a shape does for each pixel of its box, clipped to what
@@ -51,35 +55,58 @@ const MAX_EMBEDDING: u32 = 8;
 const MAX_BUFFERS: usize = 1 << 20;
 
 /// The work a step of a filter does for each pixel of its region, by kind,
-/// in units that take about as long whatever the kind. A blur of a
-/// deviation of 2 pixels or more either way is drawn as box blurs.
-const BOX_BLUR: f64 = 12.0;
-/// A blur of a smaller deviation is drawn with a recursive filter, which
-/// takes about seven times as long a pixel.
-const FINE_BLUR: f64 = 80.0;
-/// A drop shadow's offset and compositing, besides its blur.
-const SHADOW: f64 = 12.0;
-/// Diffuse or specular lighting.
-const LIGHTING: f64 = 40.0;
-/// Each octave of turbulence.
-const TURBULENCE_OCTAVE: f64 = 60.0;
-/// Any other step: an offset, a merge, a colour matrix and the like.
-const OTHER: f64 = 4.0;
+/// in the same units: a blur, whatever its deviation (it is drawn smaller
+/// and enlarged again, with at most 13 weights a side; the costliest,
+/// just under 2 pixels, took 10.9 ns a pixel).
+const BLUR: f64 = 3.0;
+/// Erosion or dilation, whatever its radius (3.3 ns).
+const MORPHOLOGY: f64 = 1.0;
+/// Each weight of a convolution's kernel, besides the step's own work
+/// (0.18 ns a weight for a kernel of 25 by 25, 0.28 for one of 9 by 9).
+const CONVOLUTION_WEIGHT: f64 = 0.05;
+/// Diffuse or specular lighting (3.2 and 6.4 ns).
+const LIGHTING: f64 = 2.0;
+/// Each octave of turbulence (4.7 ns).
+const TURBULENCE_OCTAVE: f64 = 1.5;
+/// Any other step: an offset, a merge, a colour matrix and the like (at
+/// most 3.3 ns); and a drop shadow's besides its blur, three of them.
+const OTHER: f64 = 1.0;
+/// Changing an image between the filter's colour spaces (too little to
+/// tell from an offset, under 0.5 ns).
+const CONVERSION: f64 = 0.25;
+/// The most octaves of turbulence drawn: later ones change nothing.
+const MOST_OCTAVES: i32 = 24;
 
-/// Buffers of its region's size a filter holds besides its steps' results
-/// while a step works: a copy of its input and the step's own (a blur's
-/// back buffer; the recursive blur's takes two).
-const FILTER_WORKING: f64 = 2.0;
-/// The same for a filter with a drop shadow, which copies its input twice
-/// and blurs one copy.
-const SHADOW_WORKING: f64 = 4.0;
+/// Bytes a blur holds besides its images: the image it works from, drawn
+/// smaller, its rows' edges and the rows it is between.
+const BLUR_BYTES: Extra = Extra {
+    regions: 1.0,
+    per_column: 128.0,
+    per_row: 512.0,
+    fixed: 0.0,
+};
+/// The same for erosion or dilation: the image half done, the rows its
+/// window holds, and a band of columns.
+const MORPHOLOGY_BYTES: Extra = Extra {
+    regions: 2.0,
+    per_column: 80.0,
+    per_row: 0.0,
+    fixed: 0.0,
+};
+/// The same for lighting and turbulence: a few rows of numbers.
+const ROWS_BYTES: Extra = Extra {
+    regions: 0.0,
+    per_column: 32.0,
+    per_row: 0.0,
+    fixed: 0.0,
+};
 /// Buffers of its layer's size applying a clip path or a mask holds: the
 /// clip or mask drawn, and the coverage made of it.
 const CLIP_OR_MASK: f64 = 1.5;
 
-/// How many times its canvas each way the layers drawn on it may be: an
-/// embedded picture's, as the document's own; a filter step's picture is
-/// bounded by its canvas, the filter's region.
+/// How many times its canvas each way the filtered layers drawn on it may
+/// be: an embedded picture's, as the document's own; a filter step's
+/// picture's are bounded by its canvas, the step's image.
 const PICTURE_REACH: f64 = 5.0;
 const FILTER_IMAGE_REACH: f64 = 1.0;
 
@@ -113,6 +140,9 @@ pub(super) struct Plan {
     too_deep: bool,
     /// More buffers than [`MAX_BUFFERS`]: too large at any size.
     too_many: bool,
+    /// The bytes of the fonts its text is set in, which the parsed
+    /// document keeps a copy of while it lives.
+    fonts: f64,
 }
 
 /// A filter, as what it does at any scale.
@@ -121,17 +151,11 @@ struct Filter {
     region: (f32, f32),
     /// From its units to the document's.
     transform: Transform,
-    /// The work its steps do a pixel whatever the scale.
-    fixed: f64,
-    /// Its blurs' deviations, in its own units: drawn smaller than 2
-    /// pixels, a blur takes the slower way.
-    blurs: Vec<(f32, f32)>,
-    /// Its morphology steps' radii, in its own units: their work grows
-    /// with the square of the scale.
-    radii: Vec<(f32, f32)>,
-    /// The buffer its layer is drawn in, or [`NONE`] for the drawing: it is
-    /// applied as many times as that is drawn.
-    held_in: u32,
+    /// The work its steps do a pixel of its region, at any scale.
+    work: f64,
+    /// The layer it is applied to: no more of its region is worked on
+    /// than the layer holds, as many times as the layer is drawn.
+    layer: u32,
 }
 
 /// A fill or a stroke of a shape, or a picture, painted.
@@ -157,8 +181,11 @@ pub(super) struct Cost {
 struct Buffer {
     size: Size,
     /// How many buffers of that size: one for a layer, more for what a
-    /// filter, a clip path or a mask holds.
+    /// filter, a clip path or a mask holds, none for a canvas drawn
+    /// straight into a filter's image.
     times: f64,
+    /// What its work holds besides, by its size: a filter step's.
+    extra: Extra,
     /// The work it takes a pixel: compositing a layer, applying a clip
     /// path or a mask.
     work: f64,
@@ -167,38 +194,68 @@ struct Buffer {
     uses: u32,
     /// The buffer it is held in, or [`NONE`] for the drawing.
     held_in: u32,
-    /// The canvas the layers in it are bounded by, a [`Size::Canvas`]
-    /// buffer, or [`NONE`] for the drawing.
-    canvas: u32,
+}
+
+/// Bytes held besides a buffer's own, by its size: regions as large as
+/// it, so many bytes a column and a row of it, and a number of bytes.
+#[derive(Clone, Copy, Default)]
+struct Extra {
+    regions: f64,
+    per_column: f64,
+    per_row: f64,
+    fixed: f64,
+}
+
+impl Extra {
+    /// As much as the most of either, part by part.
+    fn max(self, other: Extra) -> Extra {
+        Extra {
+            regions: self.regions.max(other.regions),
+            per_column: self.per_column.max(other.per_column),
+            per_row: self.per_row.max(other.per_row),
+            fixed: self.fixed.max(other.fixed),
+        }
+    }
 }
 
 /// How large a buffer is.
 enum Size {
-    /// A group's own layer: its box in the document, after every
-    /// transform; widened by 2 pixels each side when it has no filter, as
-    /// resvg keeps the edges' smoothing. Never more than its canvas's
-    /// reach.
-    Group { area: NonZeroRect, widened: bool },
+    /// The layer of a group without a filter: its box in the document,
+    /// after every transform, widened by 2 pixels each side as resvg keeps
+    /// the edges' smoothing; never more than what it is drawn on, as
+    /// resvg leaves out what wouldn't show there.
+    Group { area: NonZeroRect },
+    /// The layer of a group with filters: their region, in the group's
+    /// own units, scaled by `transform` each way but never turned, as
+    /// resvg filters a turned group unturned and turns the result; never
+    /// more than the reach of what it is drawn on, turned back likewise.
+    Filtered {
+        region: (f32, f32),
+        transform: Transform,
+    },
     /// As large as the layer it is held in: a filter's, clip path's or
     /// mask's buffers.
     Same,
     /// A canvas as large as the buffer it is held in, drawn on apart: an
-    /// embedded picture's, or a filter step's picture. The layers drawn on
-    /// it are bounded by `reach` times it each way.
+    /// embedded picture's, or a filter step's picture. The filtered layers
+    /// drawn on it are bounded by `reach` times it each way.
     Canvas { reach: f64 },
     /// A pattern's tile: its size in the document's units at the scale it
     /// is used at, whatever that comes to.
     Tile { size: (f32, f32) },
 }
 
-/// A buffer's size in pixels, worked out for one question, how many times
+/// A buffer's size in pixels, worked out for one question; how many times
 /// it is drawn in all (its uses, times those of every tile it is drawn
-/// in), and the most the buffers held in it hold at once.
+/// in); how large the filtered layers drawn on it may be (resvg's bound
+/// on filters, five times the drawing each way at the top); and the most
+/// the buffers held in it hold at once.
 #[derive(Clone, Copy, Default)]
 struct Sized {
     width: f64,
     height: f64,
     drawn: f64,
+    reach: (f64, f64),
     inside: f64,
 }
 
@@ -212,6 +269,7 @@ impl Plan {
             buffers: Vec::new(),
             held_in: NONE,
             tiles: HashMap::new(),
+            steps: HashMap::new(),
             too_deep: false,
             too_many: false,
         };
@@ -226,6 +284,7 @@ impl Plan {
             buffers: walk.buffers,
             too_deep: walk.too_deep,
             too_many: walk.too_many,
+            fonts: font_bytes(tree),
         }
     }
 
@@ -235,66 +294,61 @@ impl Plan {
     /// what it is painted on, times its paint's work a pixel, and its
     /// set-up; each layer's pixels times the work compositing it takes, and
     /// applying its clip path or mask; for each filter, its region's pixels
-    /// (never more than four times the drawing's) times what each of its
-    /// steps does a pixel (blurs drawn as boxes cost the same whatever their
-    /// deviation, finer ones more; morphology grows with its radius,
-    /// convolution with its kernel, turbulence with its octaves). What is
-    /// drawn on a pattern's tile counts once for every shape the tile
-    /// paints. Infinite for pictures embedded too deeply.
+    /// (never more than its layer's) times what each of the steps it takes
+    /// does a pixel (a blur or a morphology the same whatever its size;
+    /// convolution growing with its kernel, turbulence with its octaves).
+    /// What is drawn on a pattern's tile counts once for every shape the
+    /// tile paints. Infinite for pictures embedded too deeply.
     ///
     /// Its bytes: the drawing, the deepest stack of buffers resvg makes
     /// meanwhile (a group drawn apart from what is under it: one less than
     /// opaque, or with a filter, a clip path, a mask or a blend mode; an
     /// embedded picture's canvas; a pattern's tile), with what applying
-    /// filters, clip paths and masks holds, and [`WORKING_BYTES`]. A count
-    /// past what a `u64` holds stays at its most, as does one of too many
-    /// buffers.
+    /// filters, clip paths and masks holds, the fonts its text is set in,
+    /// and [`WORKING_BYTES`]. A count past what a `u64` holds stays at its
+    /// most, as does one of too many buffers.
     pub(super) fn cost(&self, width: u32, height: u32) -> Cost {
         let drawing = (f64::from(width), f64::from(height));
         let fit = fit(self.size, width, height);
         let mut work = self.fixed;
         let mut sizes =
             self.sizes.lock().unwrap_or_else(PoisonError::into_inner);
-        // Top down, each buffer's size and how many times it is drawn, from
-        // the one it is held in and the canvas bounding it, both made
-        // before it.
+        // Top down, each buffer's size, how many times it is drawn and the
+        // reach of the filtered layers drawn on it, from the one it is
+        // held in, made before it.
+        let top = (PICTURE_REACH * drawing.0, PICTURE_REACH * drawing.1);
         for (i, buffer) in self.buffers.iter().enumerate() {
-            let (around, drawn) = match buffer.held_in {
-                NONE => (drawing, 1.0),
+            let (around, reach, drawn) = match buffer.held_in {
+                NONE => (drawing, top, 1.0),
                 at => {
                     let outer = sizes[at as usize];
-                    ((outer.width, outer.height), outer.drawn)
+                    ((outer.width, outer.height), outer.reach, outer.drawn)
                 }
             };
             let drawn = drawn * f64::from(buffer.uses);
-            let reach = match buffer.canvas {
-                NONE => {
-                    (PICTURE_REACH * drawing.0, PICTURE_REACH * drawing.1)
+            let (width, height, reach) = match buffer.size {
+                Size::Group { area } => {
+                    let (width, height) = layer_pixels(area, fit, around);
+                    (width, height, reach)
                 }
-                at => {
-                    let Size::Canvas { reach } =
-                        self.buffers[at as usize].size
-                    else {
-                        unreachable!("a canvas")
-                    };
-                    let canvas = sizes[at as usize];
-                    (reach * canvas.width, reach * canvas.height)
+                Size::Filtered { region, transform } => {
+                    filtered_pixels(region, fit.pre_concat(transform), reach)
                 }
-            };
-            let (width, height) = match buffer.size {
-                Size::Group { area, widened } => {
-                    layer_pixels(area, widened, fit, reach)
+                Size::Same => (around.0, around.1, reach),
+                Size::Canvas { reach } => {
+                    (around.0, around.1, (reach * around.0, reach * around.1))
                 }
-                Size::Same | Size::Canvas { .. } => around,
                 Size::Tile { size } => (
                     (f64::from(size.0) * f64::from(fit.sx)).round(),
                     (f64::from(size.1) * f64::from(fit.sy)).round(),
+                    reach,
                 ),
             };
             sizes[i] = Sized {
                 width,
                 height,
                 drawn,
+                reach,
                 inside: 0.0,
             };
             work += width * height * buffer.work * drawn;
@@ -317,19 +371,24 @@ impl Plan {
             work +=
                 (width * height * f64::from(paint.weight) + SHAPE) * drawn;
         }
-        // Each filter, as many times as what it is applied in is drawn.
-        let most = 4.0 * drawing.0 * drawing.1;
+        // Each filter, as many times as its layer is drawn.
         for filter in &self.filters {
-            let (_, _, drawn) = around(filter.held_in);
-            work += filter.work(fit, most) * drawn;
+            let layer = sizes[filter.layer as usize];
+            let pixels = filter.pixels(fit, (layer.width, layer.height));
+            work += pixels * filter.work * layer.drawn;
         }
         // Bottom up, the most each buffer holds at once, with what is held
         // in it.
         let mut deepest = 0.0f64;
         for (i, buffer) in self.buffers.iter().enumerate().rev() {
             let own = sizes[i];
+            let extra = buffer.extra;
             let held =
-                own.width * own.height * 4.0 * buffer.times + own.inside;
+                own.width * own.height * 4.0 * (buffer.times + extra.regions)
+                    + own.width * extra.per_column
+                    + own.height * extra.per_row
+                    + extra.fixed
+                    + own.inside;
             match buffer.held_in {
                 NONE => deepest = deepest.max(held),
                 at => {
@@ -338,8 +397,10 @@ impl Plan {
                 }
             }
         }
-        let total =
-            drawing.0 * drawing.1 * 4.0 + deepest + WORKING_BYTES as f64;
+        let total = drawing.0 * drawing.1 * 4.0
+            + deepest
+            + self.fonts
+            + WORKING_BYTES as f64;
         Cost {
             work: if self.too_deep { f64::INFINITY } else { work },
             // Saturates at the most a `u64` holds.
@@ -355,7 +416,8 @@ impl Plan {
 /// A walk of a document, making its plan: of what is drawn, where it is
 /// drawn, as many times as it is (a mask's content where it masks, a
 /// pattern's on each tile, a filter step's picture on its canvas). What is
-/// defined but never drawn takes nothing.
+/// defined but never drawn takes nothing, nor do a filter's steps that
+/// lead to nothing it shows.
 struct Walk {
     filters: Vec<Filter>,
     paints: Vec<Paint>,
@@ -367,8 +429,22 @@ struct Walk {
     /// they are held in, with the tile's buffer: a tile used over and over
     /// side by side is held once at a time, and drawn once for each use.
     tiles: HashMap<(usize, u32, u32, u32), u32>,
+    /// What each filter's steps take, by filter, worked out the first
+    /// time a group uses it.
+    steps: HashMap<usize, Steps>,
     too_deep: bool,
     too_many: bool,
+}
+
+/// What a filter's steps take, at any scale.
+#[derive(Clone, Copy)]
+struct Steps {
+    /// Their work a pixel of its region.
+    work: f64,
+    /// The images they hold besides its layer, and what they hold while
+    /// they work: see [`held`].
+    images: f64,
+    extra: Extra,
 }
 
 impl Walk {
@@ -386,69 +462,79 @@ impl Walk {
         if self.too_many {
             return;
         }
-        for filter in group.filters() {
-            self.filter(filter, at.pre_concat(group.abs_transform()));
+        if !group.should_isolate() {
+            self.children(group, at, depth);
+            return;
         }
-        let layer = if group.should_isolate() {
-            group.abs_layer_bounding_box().transform(at)
+        // A group drawn apart whose layer has no box is not drawn at all.
+        let placed = at.pre_concat(group.abs_transform());
+        let size = if group.filters().is_empty() {
+            let Some(area) =
+                group.abs_layer_bounding_box().and_then(|b| b.transform(at))
+            else {
+                return;
+            };
+            Size::Group { area }
         } else {
-            None
-        };
-        match layer {
-            Some(area) => {
-                let widened = group.filters().is_empty();
-                let layer =
-                    self.push(Size::Group { area, widened }, 1.0, LAYER);
-                self.within(layer, |walk| {
-                    walk.applied(group, at, depth);
-                    walk.children(group, at, depth);
-                });
+            let Some(region) = group.layer_bounding_box() else {
+                return;
+            };
+            Size::Filtered {
+                region: (region.width(), region.height()),
+                transform: placed,
             }
-            None => self.children(group, at, depth),
+        };
+        let layer = self.push(size, 1.0, LAYER);
+        for filter in group.filters() {
+            let rect = filter.rect();
+            let work = self.steps(filter).work;
+            self.filters.push(Filter {
+                region: (rect.width(), rect.height()),
+                transform: placed,
+                work,
+                layer,
+            });
         }
+        self.within(layer, |walk| {
+            walk.applied(group, at, depth);
+            walk.children(group, at, depth);
+        });
     }
 
     /// Adds the buffers applying `group`'s filters, clip path and mask to
     /// its layer holds.
     fn applied(&mut self, group: &usvg::Group, at: Transform, depth: u32) {
         if !group.filters().is_empty() {
-            // Each filter in turn, its buffers let go before the next.
-            let times = group
-                .filters()
-                .iter()
-                .map(|filter| {
-                    let steps = filter.primitives();
-                    let shadow = steps
-                        .iter()
-                        .any(|s| matches!(s.kind(), Kind::DropShadow(_)));
-                    let working = if shadow {
-                        SHADOW_WORKING
-                    } else {
-                        FILTER_WORKING
-                    };
-                    steps.len() as f64 + working
-                })
-                .fold(0.0, f64::max);
+            // Each filter in turn, its images let go before the next.
+            let (mut times, mut extra) = (0.0, Extra::default());
+            for filter in group.filters() {
+                let steps = self.steps(filter);
+                times = f64::max(times, steps.images);
+                extra = extra.max(steps.extra);
+            }
             // Their work is the filters' own.
-            let buffers = self.push(Size::Same, times, 0.0);
-            // A step drawing a picture draws it on a canvas of the region,
-            // at the filter's scale.
+            let images = self.push(Size::Same, times, 0.0);
+            self.buffers[images as usize].extra = extra;
+            // A step drawing a picture draws it straight into its image,
+            // as large as the region at most, at the filter's scale.
             let (sx, sy) = at.pre_concat(group.abs_transform()).get_scale();
-            self.within(buffers, |walk| {
-                let steps =
-                    group.filters().iter().flat_map(|f| f.primitives());
-                for step in steps {
-                    if let Kind::Image(image) = step.kind() {
+            self.within(images, |walk| {
+                for filter in group.filters() {
+                    let nodes = filter.nodes();
+                    for node in shown(nodes) {
+                        let Primitive::Image(root) = &node.primitive else {
+                            continue;
+                        };
                         let canvas = walk.push(
                             Size::Canvas {
                                 reach: FILTER_IMAGE_REACH,
                             },
-                            1.0,
+                            0.0,
                             0.0,
                         );
                         walk.within(canvas, |walk| {
                             let placed = Transform::from_scale(sx, sy);
-                            walk.group(image.root(), placed, depth + 1);
+                            walk.group(root, placed, depth + 1);
                         });
                     }
                 }
@@ -525,8 +611,9 @@ impl Walk {
     /// Adds `path`'s fill and stroke, each over its box, and the tiles of
     /// the patterns it is painted with, each held while the path is drawn:
     /// as resvg makes it, the pattern's size at the scale of its use, its
-    /// content drawn on it at that scale (in layers bounded by the canvas,
-    /// not the tile), once for every path it paints.
+    /// content drawn on it at that scale (its filtered layers bounded by
+    /// the reach of what the path is drawn on, not by the tile), once for
+    /// every path it paints.
     fn path(&mut self, path: &usvg::Path, at: Transform, depth: u32) {
         if !path.is_visible() {
             return;
@@ -537,6 +624,9 @@ impl Walk {
                 .map(|s| (s.paint(), path.abs_stroke_bounding_box())),
         ];
         for (paint, area) in paints.iter().flatten() {
+            let Some(area) = area else {
+                continue;
+            };
             let weight = match paint {
                 usvg::Paint::Color(_) => COLOUR,
                 usvg::Paint::LinearGradient(_)
@@ -598,69 +688,24 @@ impl Walk {
         });
     }
 
-    /// Adds `filter`, whose units `transform` takes to the document's,
-    /// applied on a layer drawn in the buffer held in now.
-    fn filter(
-        &mut self,
-        filter: &usvg::filter::Filter,
-        transform: Transform,
-    ) {
-        let rect = filter.rect();
-        let mut work = Filter {
-            region: (rect.width(), rect.height()),
-            transform,
-            fixed: 0.0,
-            blurs: Vec::new(),
-            radii: Vec::new(),
-            held_in: self.held_in,
-        };
-        for primitive in filter.primitives() {
-            match primitive.kind() {
-                Kind::GaussianBlur(blur) => {
-                    work.blurs.push((
-                        blur.std_dev_x().get(),
-                        blur.std_dev_y().get(),
-                    ));
+    /// What `filter`'s steps take, worked out once.
+    fn steps(&mut self, filter: &Arc<usvg::filter::Filter>) -> Steps {
+        *self
+            .steps
+            .entry(Arc::as_ptr(filter) as usize)
+            .or_insert_with(|| {
+                let (images, extra) = held(filter);
+                Steps {
+                    work: steps_work(filter.nodes()),
+                    images,
+                    extra,
                 }
-                Kind::DropShadow(shadow) => {
-                    work.blurs.push((
-                        shadow.std_dev_x().get(),
-                        shadow.std_dev_y().get(),
-                    ));
-                    work.fixed += SHADOW;
-                }
-                Kind::Morphology(m) => {
-                    work.radii.push((m.radius_x().get(), m.radius_y().get()))
-                }
-                Kind::ConvolveMatrix(m) => {
-                    work.fixed += f64::from(m.matrix().columns())
-                        * f64::from(m.matrix().rows());
-                }
-                Kind::Turbulence(t) => {
-                    work.fixed +=
-                        TURBULENCE_OCTAVE * f64::from(t.num_octaves())
-                }
-                Kind::DiffuseLighting(_) | Kind::SpecularLighting(_) => {
-                    work.fixed += LIGHTING
-                }
-                // Its picture is drawn on the filter's canvas: see `applied`.
-                _ => work.fixed += OTHER,
-            }
-        }
-        self.filters.push(work);
+            })
     }
 
     /// Adds a buffer held in the one buffers are held in now, `times` as
     /// large as `size` says, taking `work` a pixel; gives its index.
     fn push(&mut self, size: Size, times: f64, work: f64) -> u32 {
-        let held_in = self.held_in;
-        let canvas = match held_in {
-            NONE => NONE,
-            at => match self.buffers[at as usize].size {
-                Size::Canvas { .. } => at,
-                _ => self.buffers[at as usize].canvas,
-            },
-        };
         if self.buffers.len() >= MAX_BUFFERS {
             self.too_many = true;
         }
@@ -668,10 +713,10 @@ impl Walk {
         self.buffers.push(Buffer {
             size,
             times,
+            extra: Extra::default(),
             work,
             uses: 1,
-            held_in,
-            canvas,
+            held_in: self.held_in,
         });
         at
     }
@@ -685,68 +730,282 @@ impl Walk {
 }
 
 impl Filter {
-    /// Its work drawn under `fit`, its region counted at no more than
-    /// `most` pixels.
-    fn work(&self, fit: Transform, most: f64) -> f64 {
-        let abs = fit.pre_concat(self.transform);
-        let dx = f64::from(abs.sx.hypot(abs.ky));
-        let dy = f64::from(abs.kx.hypot(abs.sy));
-        let area =
-            (f64::from(self.region.0) * dx * f64::from(self.region.1) * dy)
-                .min(most);
-        let blurs: f64 = self
-            .blurs
-            .iter()
-            .map(|&(x, y)| blur_work(f64::from(x) * dx, f64::from(y) * dy))
-            .sum();
-        let morphology: f64 = self
-            .radii
-            .iter()
-            .map(|&(x, y)| {
-                let (rx, ry) =
-                    ((f64::from(x) * dx).ceil(), (f64::from(y) * dy).ceil());
-                (2.0 * rx + 1.0) * (2.0 * ry + 1.0)
-            })
-            .sum();
-        area * (self.fixed + blurs + morphology)
+    /// Its region's pixels drawn under `fit`, no more each way than its
+    /// layer's, `layer`.
+    fn pixels(&self, fit: Transform, layer: (f64, f64)) -> f64 {
+        let (dx, dy) = scales(fit.pre_concat(self.transform));
+        (f64::from(self.region.0) * dx).min(layer.0)
+            * (f64::from(self.region.1) * dy).min(layer.1)
     }
 }
 
-/// The work a pixel of a blur of deviations `x` and `y` in drawing pixels,
-/// as resvg draws it: none below a twentieth of a pixel either way (a
-/// copy), as boxes from 2 pixels either way, finely below.
-fn blur_work(x: f64, y: f64) -> f64 {
-    let (x, y) = (
-        if x < 0.05 { 0.0 } else { x },
-        if y < 0.05 { 0.0 } else { y },
+/// The steps of a filter, `nodes`, that resvg takes: the last one, and
+/// those whose images it reads, and theirs, as filtra plans them.
+fn shown<I>(nodes: &[Node<I>]) -> impl Iterator<Item = &Node<I>> {
+    let mut wanted = vec![false; nodes.len()];
+    if let Some(last) = wanted.last_mut() {
+        *last = true;
+    }
+    for i in (0..nodes.len()).rev() {
+        if wanted[i] {
+            for input in &nodes[i].inputs {
+                if let Input::Result(read) = *input
+                    && let Some(read) = wanted.get_mut(read)
+                {
+                    *read = true;
+                }
+            }
+        }
+    }
+    nodes
+        .iter()
+        .zip(wanted)
+        .filter_map(|(node, wanted)| wanted.then_some(node))
+}
+
+/// The work a filter of `nodes` does a pixel of its region: each step it
+/// takes by its kind, the source's alpha when a step reads it, and a
+/// change of colour space for each image at most, the source's and the
+/// result's among them.
+fn steps_work<I>(nodes: &[Node<I>]) -> f64 {
+    let mut work = 0.0;
+    let mut images = 2.0;
+    let mut alpha = false;
+    for node in shown(nodes) {
+        images += 1.0;
+        alpha |= node.inputs.contains(&Input::SourceAlpha);
+        work += match &node.primitive {
+            Primitive::GaussianBlur(_) => BLUR,
+            Primitive::DropShadow(_) => BLUR + 3.0 * OTHER,
+            Primitive::Morphology(m)
+                if m.radius_x > 0.0 && m.radius_y > 0.0 =>
+            {
+                MORPHOLOGY
+            }
+            Primitive::ConvolveMatrix(m) => match kernel(m) {
+                Some((columns, rows)) => {
+                    OTHER
+                        + CONVOLUTION_WEIGHT
+                            * f64::from(columns)
+                            * f64::from(rows)
+                }
+                None => OTHER,
+            },
+            Primitive::Turbulence(t) => {
+                OTHER + TURBULENCE_OCTAVE * f64::from(octaves(t))
+            }
+            Primitive::DiffuseLighting(_)
+            | Primitive::SpecularLighting(_) => LIGHTING,
+            Primitive::Merge(_) => OTHER * node.inputs.len().max(1) as f64,
+            _ => OTHER,
+        };
+    }
+    if alpha {
+        work += OTHER;
+    }
+    work + CONVERSION * images
+}
+
+/// What applying a filter holds besides its layer: filtra's images, as
+/// many as its plan has buffers (an image is held in one while a later
+/// step reads it, and every buffer is kept to the end), each no larger
+/// than the layer; and besides, as much again as one image while a buffer
+/// grows, or what its costliest step holds while it works if that is
+/// more.
+fn held(filter: &usvg::filter::Filter) -> (f64, Extra) {
+    let planned = filtra::Plan::new(
+        &**filter,
+        filtra::Transform::new(1.0, 1.0, 0.0, 0.0),
+        1,
+        1,
     );
-    if x == 0.0 && y == 0.0 {
-        OTHER
-    } else if x >= 2.0 || y >= 2.0 {
-        BOX_BLUR
+    let mut extra = Extra {
+        regions: 1.0,
+        ..Extra::default()
+    };
+    for node in shown(filter.nodes()) {
+        let step = match &node.primitive {
+            Primitive::GaussianBlur(_) | Primitive::DropShadow(_) => {
+                BLUR_BYTES
+            }
+            Primitive::Morphology(m)
+                if m.radius_x > 0.0 && m.radius_y > 0.0 =>
+            {
+                MORPHOLOGY_BYTES
+            }
+            // The rows its kernel covers, as numbers a pixel's channel, and
+            // its weights.
+            Primitive::ConvolveMatrix(m) => match kernel(m) {
+                Some((columns, rows)) => {
+                    let (columns, rows) =
+                        (f64::from(columns), f64::from(rows));
+                    Extra {
+                        regions: 0.0,
+                        per_column: 16.0 * rows + 4.0,
+                        per_row: 0.0,
+                        fixed: 16.0 * rows * (columns + 7.0)
+                            + 4.0 * columns * rows,
+                    }
+                }
+                None => Extra::default(),
+            },
+            Primitive::Turbulence(_)
+            | Primitive::DiffuseLighting(_)
+            | Primitive::SpecularLighting(_) => ROWS_BYTES,
+            _ => Extra::default(),
+        };
+        extra = extra.max(step);
+    }
+    (planned.buffer_count() as f64, extra)
+}
+
+/// A convolution's kernel's columns and rows, as filtra reads them: 3 by 3
+/// for an order of 0; `None` when its weights don't fill it, and it passes
+/// its image on unchanged.
+fn kernel(m: &usvg::filtra_types::ConvolveMatrix) -> Option<(u32, u32)> {
+    let (columns, rows) = match (m.order_x, m.order_y) {
+        (0, _) | (_, 0) => (3, 3),
+        order => order,
+    };
+    let filled =
+        u64::from(columns) * u64::from(rows) == m.kernel.len() as u64;
+    filled.then_some((columns, rows))
+}
+
+/// The octaves of turbulence filtra draws: one for a count less than 0,
+/// and no more than [`MOST_OCTAVES`].
+fn octaves(t: &usvg::filtra_types::Turbulence) -> i32 {
+    if t.num_octaves < 0 {
+        1
     } else {
-        FINE_BLUR
+        t.num_octaves.min(MOST_OCTAVES)
     }
 }
 
-/// The size of the layer of a group whose box in the document is `area`,
-/// drawn under `fit`, as resvg makes it: whole pixels, widened by 2 each
-/// side when `widened`, and no larger than `reach` each way.
+/// How much `transform` scales its x and y axes, whatever it turns.
+fn scales(transform: Transform) -> (f64, f64) {
+    let t = transform;
+    (f64::from(t.sx.hypot(t.ky)), f64::from(t.kx.hypot(t.sy)))
+}
+
+/// The size of the layer of a group without a filter whose box in the
+/// document is `area`, drawn under `fit` on what is `around` large, as
+/// resvg makes it: whole pixels widened by 2 each side, no larger than
+/// that.
 fn layer_pixels(
     area: NonZeroRect,
-    widened: bool,
     fit: Transform,
-    reach: (f64, f64),
+    around: (f64, f64),
 ) -> (f64, f64) {
     let Some(shown) = area.transform(fit) else {
         return (0.0, 0.0);
     };
     // Its edges are rounded out to whole pixels, a pixel more at most.
-    let edge = if widened { 5.0 } else { 1.0 };
     (
-        (f64::from(shown.width()).ceil() + edge).min(reach.0),
-        (f64::from(shown.height()).ceil() + edge).min(reach.1),
+        (f64::from(shown.width()).ceil() + 5.0).min(around.0),
+        (f64::from(shown.height()).ceil() + 5.0).min(around.1),
     )
+}
+
+/// The size of the layer of a group with filters whose region, in its
+/// units, is `region`, and which `abs` takes to the drawing's pixels, as
+/// resvg makes it: the region scaled as `abs` scales each axis, unturned,
+/// in whole pixels, one at least; no larger than `reach`, what it is drawn
+/// on bounds filtered layers to, turned back as `abs` turns, its edges
+/// rounded out. Gives that turned reach too: it bounds the filtered
+/// layers drawn on this one. A transform that flattens it gives nothing.
+fn filtered_pixels(
+    region: (f32, f32),
+    abs: Transform,
+    reach: (f64, f64),
+) -> (f64, f64, (f64, f64)) {
+    let (a, b, c, d) = (
+        f64::from(abs.sx),
+        f64::from(abs.ky),
+        f64::from(abs.kx),
+        f64::from(abs.sy),
+    );
+    let (dx, dy) = scales(abs);
+    let det = (a * d - b * c).abs();
+    if !(det > 0.0 && det.is_finite()) {
+        return (0.0, 0.0, (0.0, 0.0));
+    }
+    // The inverse of the turn taken off, `abs` with its axes made unit
+    // length, holds `dx d, dx c` and `dy b, dy a` over the determinant: the
+    // reach's corners under it span this much each way.
+    let turned = (
+        (dx * (d.abs() * reach.0 + c.abs() * reach.1) / det).ceil() + 1.0,
+        (dy * (b.abs() * reach.0 + a.abs() * reach.1) / det).ceil() + 1.0,
+    );
+    (
+        (f64::from(region.0) * dx).ceil().max(1.0).min(turned.0),
+        (f64::from(region.1) * dy).ceil().max(1.0).min(turned.1),
+        turned,
+    )
+}
+
+/// The bytes of the fonts the text of `tree` and of the SVG pictures in it
+/// is set in: usvg keeps each font a document's text uses, copied whole,
+/// as long as the document lives (a picture copied over and over shares
+/// its copies).
+fn font_bytes(tree: &usvg::Tree) -> f64 {
+    /// What a look through a document has found.
+    #[derive(Default)]
+    struct Found {
+        /// The fonts' bytes, each copy once.
+        copies: HashSet<*const u8>,
+        bytes: f64,
+        /// The groups drawn from elsewhere (a pattern's, a mask's, a clip
+        /// path's) looked through already: looked through once, however
+        /// many times they are drawn.
+        seen: HashSet<*const usvg::Group>,
+    }
+    fn gather(
+        tree: &usvg::Tree,
+        group: &usvg::Group,
+        depth: u32,
+        found: &mut Found,
+    ) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Text(text) => {
+                    let glyphs = text
+                        .layouted()
+                        .iter()
+                        .flat_map(|span| &span.positioned_glyphs);
+                    for glyph in glyphs {
+                        let Some(font) = tree.font(glyph.font) else {
+                            continue;
+                        };
+                        let copy = Arc::as_ptr(&font.data).cast::<u8>();
+                        if found.copies.insert(copy) {
+                            found.bytes += font.as_bytes().len() as f64;
+                        }
+                    }
+                    continue;
+                }
+                // A picture's text has its own document's fonts.
+                usvg::Node::Image(image) => {
+                    if let usvg::ImageKind::SVG(nested) = image.kind()
+                        && depth < MAX_EMBEDDING
+                    {
+                        gather(nested, nested.root(), depth + 1, found);
+                    }
+                    continue;
+                }
+                usvg::Node::Group(child) => gather(tree, child, depth, found),
+                usvg::Node::Path(_) => {}
+            }
+            node.subroots(|root| {
+                if found.seen.insert(root) {
+                    gather(tree, root, depth, found);
+                }
+            });
+        }
+    }
+    let mut found = Found::default();
+    gather(tree, tree.root(), 0, &mut found);
+    found.bytes
 }
 
 /// How a drawing `width` by `height` fits a document `size` large: drawn

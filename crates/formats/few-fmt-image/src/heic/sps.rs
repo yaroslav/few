@@ -53,9 +53,12 @@ impl Sps {
         (w * h + 2 * colour) * 2
     }
 
-    /// The most bytes decoding one such picture takes: its planes and what
-    /// the decoder keeps for each block of 4 by 4 and 8 by 8 pixels (a byte
-    /// a pixel covers it), then a copy of the planes cut to the picture.
+    /// The most bytes decoding one such picture takes: its planes, what the
+    /// decoder keeps for each block of 4 by 4 and 8 by 8 pixels (a byte a
+    /// pixel covers it), and one copy of the planes at a time: the one the
+    /// last filter (the sample adaptive offset) reads from, then the planes
+    /// cut to the picture when the cut starts anywhere but their top left
+    /// corner (else the planes themselves are kept, rows as long as coded).
     pub(super) fn working(&self) -> u64 {
         let pixels = u64::from(self.size.0) * u64::from(self.size.1);
         self.planes() * 2 + pixels

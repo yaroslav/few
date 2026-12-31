@@ -1,19 +1,23 @@
 //! What drawing a page takes, from what its layers' headers say, before
 //! djvu-rs decodes any of it: what it holds, and how much work it is.
 //!
-//! The plan copies choices djvu-rs 0.43.0 makes (it is pinned for them, and
-//! they are audited on any upgrade): the subsample at which it decodes an
-//! IW44 picture for a drawing's scale (its `best_iw44_subsample`), that at a
-//! subsample of 4 and above only a background's first chunk is decoded, the
-//! most a block of 32 by 32 coefficients holds, that a foreground palette
-//! costs four bytes a pixel of the mask, and the caps it keeps on a mask, its
-//! shapes and a dictionary of them.
+//! The plan copies choices djvu-rs 1.0.0 makes (it is pinned for them, and
+//! they are audited on any upgrade): the subsample at which it decodes a
+//! background for a drawing's scale and the page's pixels to each of the
+//! background's (its `best_iw44_subsample` and `background_subsample`),
+//! that at a subsample of 4 and above only a background's first chunk is
+//! decoded, the most a block of 32 by 32 coefficients holds, what a mask
+//! holds for the page its JB2 stream says (a bit a pixel, a foreground
+//! palette's map five bytes a pixel while it is made), and the caps it keeps
+//! on a picture, a mask, its shapes and a dictionary of them.
 
 use std::collections::HashSet;
 
 use djvu_rs::DjVuPage;
 use few_doc::ImageError;
 use few_fmt_image::{MAX_DRAWING_BYTES, MAX_SIDE_PX, jpeg_frame};
+
+use crate::jb2;
 
 /// The most drawing a page may hold besides the drawing: a gibibyte.
 pub const MAX_LAYER_BYTES: u64 = 1 << 30;
@@ -55,20 +59,39 @@ pub(crate) fn too_slow() -> ImageError {
 /// record and every band's coefficients, the vector doubling as it grows.
 const BLOCK_BYTES: u64 = 4_088;
 
-/// A JB2 mask at djvu-rs's cap, 64 megapixels, a bit each.
-const MASK_BYTES: u64 = 8 << 20;
+/// The most pixels an IW44 picture may have in colour and in grey: djvu-rs
+/// decodes none larger.
+const COLOUR_PIXELS: u64 = 144 << 20;
+const GREY_PIXELS: u64 = 192 << 20;
 
-/// What a page's own shapes may come to: djvu-rs's cap on a page's shape
-/// work.
-const SHAPES_BYTES: u64 = 64 << 20;
+/// The most pixels djvu-rs makes a JB2 mask's page of, and the most of one
+/// whose every pixel it notes the shape of, for a foreground palette.
+const JB2_PIXELS: u64 = 256 << 20;
+const INDEXED_PIXELS: u64 = 144 << 20;
+
+/// djvu-rs's cap on the work of decoding a page's own shapes: the page's
+/// pixels, and at least 64 megapixels. A shape holds a row of bits a byte at
+/// least, so its bytes are no more than its pixels.
+const SHAPE_WORK: u64 = 64 << 20;
+
+/// What the buffer a shape is decoded into may hold besides the shapes kept:
+/// djvu-rs's cap of 16 megapixels on a shape.
+const SHAPE_BUFFER_BYTES: u64 = 16 << 20;
+
+/// How many records djvu-rs reads of a JB2 stream: of a page's, 65,536 and
+/// one for every four of its pixels, a million or so at most; of a
+/// dictionary's, 65,536.
+const RECORDS: u64 = 65_536;
+const MOST_RECORDS: u64 = 1 << 20;
+
+/// What a record may keep besides its shape's bytes: the shape's entry (32
+/// bytes) in a vector that doubles as it grows, and the rounding of its
+/// bytes' allocation.
+const RECORD_BYTES: u64 = 80;
 
 /// What a dictionary of shapes may come to decoded: djvu-rs's cap of 256
-/// megapixels, each row of a shape a byte at least.
-const DICTIONARY_BYTES: u64 = 256 << 20;
-
-/// What a foreground palette's map holds: an index of four bytes a pixel of a
-/// mask at the cap.
-const BLIT_MAP_BYTES: u64 = 256 << 20;
+/// megapixels, each row of a shape a byte at least, and its records.
+const DICTIONARY_BYTES: u64 = (256 << 20) + RECORDS * RECORD_BYTES;
 
 /// What a palette's indices may come to unpacked (djvu-rs unpacks up to 256
 /// MiB), and the unpacking's own.
@@ -101,7 +124,7 @@ struct Iw44 {
 
 impl Iw44 {
     /// The picture `chunks` hold, when djvu-rs would decode one: its first
-    /// chunk opens it with a size of no more than 64 megapixels.
+    /// chunk opens it with a size within djvu-rs's caps.
     fn of(chunks: &[&[u8]]) -> Option<Iw44> {
         let first = chunks.first()?;
         if first.len() < 9 || first[0] != 0 {
@@ -109,10 +132,15 @@ impl Iw44 {
         }
         let width = u64::from(u16::from_be_bytes([first[4], first[5]]));
         let height = u64::from(u16::from_be_bytes([first[6], first[7]]));
-        if width == 0 || height == 0 || width * height > 64 << 20 {
+        let planes = if first[2] >> 7 != 0 { 1 } else { 3 };
+        let most = if planes == 1 {
+            GREY_PIXELS
+        } else {
+            COLOUR_PIXELS
+        };
+        if width == 0 || height == 0 || width * height > most {
             return None;
         }
-        let planes = if first[2] >> 7 != 0 { 1 } else { 3 };
         let coded = |chunk: &&[u8]| (u64::from(chunk[1]), chunk.len() as u64);
         let all = chunks
             .iter()
@@ -184,16 +212,24 @@ pub(crate) struct Layers {
     /// The bytes of its chunks, which a drawing's copy of the page holds.
     chunks: u64,
     background: Option<Iw44>,
+    /// The page's pixels to each of its background's, each way.
+    reduction: u32,
     foreground: Option<Iw44>,
     jpegs: Vec<JpegLayer>,
     /// Whether it has a JB2 mask.
     jb2: bool,
+    /// The size of the page its JB2 mask's stream says, when djvu-rs makes
+    /// a page of it.
+    jb2_page: Option<(u64, u64)>,
     /// Whether it carries a dictionary of shapes of its own.
     own_dictionary: bool,
     /// The shared dictionary of shapes it draws with.
     dictionary: Option<Box<str>>,
     /// What its G4 masks' headers say they hold.
     g4: u64,
+    /// The pixels of its first G4 mask, the one djvu-rs decodes, as its
+    /// header says them (0 past djvu-rs's cap).
+    g4_pixels: u64,
     /// Whether it has a G4 mask.
     smmr: bool,
     /// Its foreground palette, and whether it has indices.
@@ -236,17 +272,22 @@ impl Layers {
             .find(|name| dictionaries.contains(*name))
             .map(Box::from);
         let g4 = page.all_chunks(b"Smmr").into_iter().map(g4_bytes).sum();
+        let sjbz = page.raw_chunk(b"Sjbz");
+        let smmr = page.raw_chunk(b"Smmr");
         Layers {
             width: u64::from(page.width()),
             chunks,
+            reduction: reduction(&background, page.width(), page.height()),
             background: Iw44::of(&background),
             foreground: Iw44::of(&foreground),
             jpegs,
-            jb2: page.raw_chunk(b"Sjbz").is_some(),
+            jb2: sjbz.is_some(),
+            jb2_page: sjbz.and_then(jb2::page_size),
             own_dictionary: page.raw_chunk(b"Djbz").is_some(),
             dictionary,
             g4,
-            smmr: page.raw_chunk(b"Smmr").is_some(),
+            g4_pixels: smmr.and_then(g4_size).map_or(0, |(w, h)| w * h),
+            smmr: smmr.is_some(),
             palette: page.raw_chunk(b"FGbz").map(|fgbz| {
                 fgbz.first().is_some_and(|version| version & 0x80 != 0)
             }),
@@ -260,12 +301,15 @@ impl Layers {
             width: 1,
             chunks: 0,
             background: None,
+            reduction: 1,
             foreground: None,
             jpegs: Vec::new(),
             jb2: false,
+            jb2_page: None,
             own_dictionary: false,
             dictionary: None,
             g4: 0,
+            g4_pixels: 0,
             smmr: false,
             palette: None,
         }
@@ -282,10 +326,13 @@ impl Layers {
     }
 
     /// The subsample djvu-rs decodes its background at for a drawing `width`
-    /// wide as stored (its `best_iw44_subsample`): the largest power of two
-    /// up to 1.5 over the scale, rounded, at most 8; 1 from full size up.
+    /// wide as stored (its `background_subsample`): for the scale the
+    /// background is drawn at, the drawing's times the page's pixels to each
+    /// of the background's, the largest power of two up to 1.5 over it,
+    /// rounded, at most 8; 1 from full size up.
     fn subsample(&self, width: u32) -> u64 {
-        let scale = width as f32 / self.width.max(1) as f32;
+        let scale =
+            width as f32 / self.width.max(1) as f32 * self.reduction as f32;
         if scale <= 0.0 || !scale.is_finite() || scale >= 1.0 {
             return 1;
         }
@@ -307,23 +354,48 @@ impl Layers {
         bytes += self.foreground.map_or(0, |iw44| iw44.bytes(1));
         bytes += self.jpegs.iter().map(JpegLayer::bytes).sum::<u64>();
         if self.jb2 {
-            bytes += MASK_BYTES + SHAPES_BYTES;
+            bytes += self.jb2_bytes();
             if self.own_dictionary {
                 bytes += DICTIONARY_BYTES;
             }
             if self.dictionary.is_some() && !decoded {
                 bytes += DICTIONARY_BYTES;
             }
+        } else if self.palette.is_some() {
+            // A G4 mask's map: an index of four bytes a pixel.
+            bytes += 4 * self.g4_pixels;
         }
         bytes += self.g4;
         match self.palette {
-            Some(indices) => {
-                bytes
-                    + BLIT_MAP_BYTES
-                    + if indices { INDICES_BYTES } else { 0 }
-            }
-            None => bytes,
+            Some(true) => bytes + INDICES_BYTES,
+            _ => bytes,
         }
+    }
+
+    /// What decoding its JB2 mask holds, for the page its stream says
+    /// (djvu-rs makes none past its cap): the mask, a bit a pixel; the
+    /// page's own shapes within djvu-rs's cap on their work, and the buffer
+    /// one is decoded into; what its records keep; and with a foreground
+    /// palette, while the map of which shape each pixel came from is made
+    /// (djvu-rs makes none past its smaller cap), a byte and an index of four
+    /// bytes a pixel.
+    fn jb2_bytes(&self) -> u64 {
+        let Some((width, height)) = self.jb2_page else {
+            return 0;
+        };
+        let pixels = width * height;
+        if pixels > JB2_PIXELS {
+            return 0;
+        }
+        let mask = width.div_ceil(8) * height;
+        let shapes = pixels.max(SHAPE_WORK) + SHAPE_BUFFER_BYTES;
+        let records = (RECORDS + pixels / 4).min(MOST_RECORDS) * RECORD_BYTES;
+        let map = if self.palette.is_some() && pixels <= INDEXED_PIXELS {
+            5 * pixels
+        } else {
+            0
+        };
+        mask + shapes + records + map
     }
 
     /// The work of drawing it `width` wide as stored: each IW44 chunk
@@ -345,18 +417,40 @@ const G4_PIXELS: u64 = 256 << 20;
 /// djvu-rs, the two sizes alone): its rows of bits, and a row being decoded a
 /// few times over. None past djvu-rs's cap, which it refuses.
 fn g4_bytes(chunk: &[u8]) -> u64 {
+    g4_size(chunk)
+        .map_or(0, |(width, height)| width.div_ceil(8) * height + 32 * width)
+}
+
+/// The width and height the G4 mask `chunk`'s header says, none past
+/// djvu-rs's cap.
+fn g4_size(chunk: &[u8]) -> Option<(u64, u64)> {
     let size = if chunk.starts_with(b"MMR") {
         chunk.get(4..8)
     } else {
         chunk.get(..4)
-    };
-    let Some(size) = size else { return 0 };
+    }?;
     let width = u64::from(u16::from_be_bytes([size[0], size[1]]));
     let height = u64::from(u16::from_be_bytes([size[2], size[3]]));
-    if width * height > G4_PIXELS {
-        return 0;
-    }
-    width.div_ceil(8) * height + 32 * width
+    (width * height <= G4_PIXELS).then_some((width, height))
+}
+
+/// The page's pixels to each of its background's, each way, as djvu-rs works
+/// it out from the size its first chunk `chunks` says: the least of 1 to 12
+/// the page's sides `width` and `height` divided by, rounded up, give; 1
+/// when none does.
+fn reduction(chunks: &[&[u8]], width: u16, height: u16) -> u32 {
+    let Some(&[w0, w1, h0, h1]) = chunks.first().and_then(|c| c.get(4..8))
+    else {
+        return 1;
+    };
+    let plane = (
+        u32::from(u16::from_be_bytes([w0, w1])),
+        u32::from(u16::from_be_bytes([h0, h1])),
+    );
+    let page = (u32::from(width), u32::from(height));
+    (1..=12)
+        .find(|by| (page.0.div_ceil(*by), page.1.div_ceil(*by)) == plane)
+        .unwrap_or(1)
 }
 
 /// The name an `INCL` chunk includes, as djvu-rs reads it: its bytes but the

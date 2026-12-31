@@ -5,7 +5,7 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "MIT"
 
 [workspace.dependencies]
@@ -14,7 +14,7 @@ ratatui-widgets = "0.3.2"
 tachyonfx = "0.25.2"
 rustix = "1.1.5"
 libloading = "0.9.0"
-nix = { version = "0.31.3", default-features = false }
+nix = { version = "0.32.0", default-features = false }
 signal-hook = "0.4.5"
 crossbeam-channel = "0.5.17"
 memchr = "2.8.3"
@@ -64,7 +64,7 @@ bzip2 = "0.6.1"
 # unsafe code on (it bought nothing measured), is not asked for here, but
 # sevenz-rust2 turns it on, so the whole build has it: few-unpack's xz and
 # lzma run its unsafe range decoder too.
-lzma-rust2 = { version = "0.23.0", default-features = false, features = [
+lzma-rust2 = { version = "0.27.0", default-features = false, features = [
   "std", "xz",
 ] }
 # Comic books packed as 7z (CB7), read only: without its default features, so
@@ -72,12 +72,13 @@ lzma-rust2 = { version = "0.23.0", default-features = false, features = [
 # flate2 (zlib-rs) and bzip2 (libbz2-rs-sys) already in the build (no AES,
 # PPMd, zstd, brotli or lz4, no writing). It turns on lzma-rust2's
 # `optimization` for every crate in the build (see above). few-fmt-book
-# reads the start and the headers itself before the crate does (an encoded
-# header the crate would decode to any size it declares, counts it would
-# allocate for) and decodes with one thread (its multithreaded LZMA2 reader
-# held a whole stream). Pinned: that check mirrors 0.24.1's reading; audit
-# again on any upgrade.
-sevenz-rust2 = { version = "=0.24.1", default-features = false, features = [
+# reads the start and the headers itself before the crate does (few reads it
+# without a memory limit, so it would decode an encoded header to any size
+# it declares and allocate for as many files as the header's length allows)
+# and decodes with one thread (its multithreaded LZMA2 reader held a whole
+# stream). Pinned: that check mirrors 0.30.0's reading; audit again on any
+# upgrade.
+sevenz-rust2 = { version = "=0.30.0", default-features = false, features = [
   "deflate", "bzip2",
 ] }
 # Comic books packed as tar (CBT), read in raw mode: few reads long names
@@ -88,9 +89,9 @@ tar = { version = "0.4.46", default-features = false }
 alphanumeric-sort = "1.5.8"
 # zstd, with its default `hash`, so a frame's checksum can be checked.
 ruzstd = "0.9.1"
-# lz4 frames, decoded without unsafe code.
-lz4_flex = { version = "0.14.0", default-features = false, features = [
-  "frame", "safe-decode", "checked-decode",
+# lz4 frames; the crate forbids unsafe code.
+lz4_flex = { version = "1.0.1", default-features = false, features = [
+  "frame",
 ] }
 base64 = "0.23.1"
 image = { version = "0.25.10", default-features = false, features = [
@@ -160,7 +161,10 @@ hayro-jpeg2000 = { version = "=0.4.1", default-features = false }
 # run lengths), on what each picture, pattern tile and soft mask holds while a
 # page draws (few counts it before drawing), and on its glyph transforms and
 # decryption errors. Audit the reading, the drawing and the memory counts on
-# any upgrade.
+# any upgrade. 0.10 has no key telling a glyph's font any more (an outline
+# glyph's `font_cache_key` is gone, a Type 3 glyph's key mixes in its clip
+# and paint), which the text's bold, italic and fixed-width looks need: it
+# stays at 0.8 until one comes back.
 hayro = "=0.8.0"
 # A JBIG2 picture's size, read as hayro-syntax reads it (its page information,
 # or its stripes' ends), before hayro decodes it. The version hayro-syntax
@@ -170,24 +174,28 @@ hayro-jbig2 = { version = "=0.3.1", default-features = false, features = [
 ] }
 # The keys hayro-interpret gives a Type 3 font's glyphs (SipHash-1-3 of the
 # font's key and the glyph's number), worked out to tell which font a Type 3
-# glyph is set in. The version hayro-interpret 0.8.0 uses; pinned with it.
-# Audit on any hayro upgrade: a hayro that keys its glyphs otherwise turns
-# Type 3 text plain (few-fmt-pdf's tests/fonts.rs fails then).
-siphasher = "=1.0.4"
+# glyph is set in. It must hash as hayro-interpret 0.8.0's own does (that asks
+# for any 1.x; 1.0.6 hashes as 1.0.4 did). Pinned; audit on any upgrade of it
+# or of hayro: a hayro that keys its glyphs otherwise turns Type 3 text plain
+# (few-fmt-pdf's tests/fonts.rs fails then).
+siphasher = "=1.0.6"
 
 # DjVu: pure Rust, written from the DjVu v3 specification; default features
 # only (no rayon: a page draws on few's own drawing thread). Pinned:
 # few-fmt-djvu's plan copies its choices (the IW44 subsample it takes for a
-# size, the first chunk alone decoded at a quarter size and below, the most a
-# coefficient block holds, the palette's blit map, a shared dictionary kept
-# decoded for its parse's life) and leans on its ceilings; few reads the
-# hidden text itself and never calls its text parser. Audit those, its unsafe
-# code and the text format few reads on any upgrade.
-djvu-rs = "=0.43.0"
+# size and a background stored smaller, the first chunk alone decoded at a
+# quarter size and below, the most a coefficient block holds, what a mask
+# and its palette's map hold for the size its JB2 stream says, a shared
+# dictionary kept decoded for its parse's life) and leans on its ceilings;
+# few reads the hidden text and the outline itself and never calls its text
+# parser. Audit those, its unsafe code and the text format few reads on any
+# upgrade.
+djvu-rs = "=1.0.0"
 # djvu-rs's own ZP coder (in the tree with it, pinned with it): few reads a
 # BZZ stream's first block size from it, so an outline or metadata that would
-# unpack past few's bound is refused before djvu-rs unpacks it.
-djvu-zp = "=0.43.0"
+# unpack past few's bound is refused before djvu-rs unpacks it, and a JB2
+# stream's page size, which a mask's plan is made for.
+djvu-zp = "=1.0.0"
 
 # HEIC on macOS: the system's own decoder (ImageIO), its frameworks loaded at
 # the first call, never linked. A crate of its own, in its own repository.
@@ -200,11 +208,13 @@ csvwalker = "0.1.0"
 # HEIC elsewhere, only in a build with the `heic` feature: pure Rust, no
 # unsafe code, and without its features (no rayon: a picture decodes on
 # few's own drawing thread; no `std`, whose file reading few doesn't use),
-# so no other crate comes with it. Pinned: few-fmt-image runs its steps
-# itself (the colour description from the stream when the file gives none,
-# `imir` read as libheif reads it) and plans a decode's memory from what 0.1.4
-# allocates; audit all of it on any upgrade.
-heic-rs = { version = "=0.1.4", default-features = false }
+# so no other crate comes with it (its encoder, which few never calls, is
+# built in). Pinned: few-fmt-image runs its steps itself (the colours where
+# neither the file nor its stream says, `imir` read as libheif reads it),
+# plans a decode's memory from what 0.2.0 allocates and checks a file's
+# description and its pictures' data before heic-rs reads them; audit all
+# of it on any upgrade.
+heic-rs = { version = "=0.2.0", default-features = false }
 
 # HTML pages: html5ever parses them as browsers do (pure Rust), into
 # few-fmt-html's own compact tree through its `TreeSink` (markup5ever's,
@@ -225,10 +235,9 @@ encoding_rs = "0.8.42"
 # input's first bytes. Without features: its one feature brings rayon.
 chardetng = { version = "1.0.0", default-features = false }
 # A page's article alone (the article view): Mozilla Readability's way, MIT.
-# It brings dom_query and a second html5ever (0.39) beside few's own; it
-# parses the page again into a DOM of its own, so pages past 16 MiB get no
-# article view.
-dom_smoothie = "0.18.2"
+# It brings dom_query (on few's own html5ever); it parses the page again into
+# a DOM of its own, so pages past 16 MiB get no article view.
+dom_smoothie = "0.20.0"
 
 # Markdown: GitHub's flavour parsed into events with their source ranges.
 # few writes the HTML itself, so neither its own HTML writer nor its
@@ -244,11 +253,16 @@ gh-emoji = "1.0.9"
 yaml-rust2 = { version = "0.13.0", default-features = false }
 
 # SVG: no svgz (unpacked with limits in few-fmt-image); text with the system
-# fonts, loaded once and only for an SVG that has text; only embedded PNG,
-# JPEG, GIF and WebP.
-resvg = { version = "0.48.1", default-features = false, features = [
+# fonts, loaded once and only when text first needs one; only embedded PNG,
+# JPEG, GIF and WebP. few-fmt-image's drawing plan follows how 0.51 makes
+# its layers, pattern tiles and masks: audit it again on any upgrade.
+resvg = { version = "0.51.0", default-features = false, features = [
   "text", "system-fonts", "memmap-fonts", "raster-images",
 ] }
+# resvg's filters: few-fmt-image asks its plan how many images a filter
+# holds at once, and counts what its steps hold while they work. Pinned
+# with resvg, and audited again on any upgrade of either.
+filtra = "=0.1.1"
 
 [profile.release]
 opt-level = 3

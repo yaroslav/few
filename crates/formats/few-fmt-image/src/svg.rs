@@ -521,26 +521,22 @@ impl Job {
                 "the picture is nested too deeply".to_owned(),
             ));
         }
-        usvg::Tree::from_data(&data, &self.options(&data)).map_err(unreadable)
-    }
-
-    /// Parsing options that load nothing from outside the document. The
-    /// system's fonts are loaded only for a document that has text (loading
-    /// takes a while, once per run).
-    fn options(&self, data: &[u8]) -> usvg::Options<'static> {
-        let mut options = usvg::Options {
+        let options = usvg::Options {
             default_size: usvg::Size::from_wh(
                 DEFAULT_SIZE.0 as f32,
                 DEFAULT_SIZE.1 as f32,
             )
             .expect("a positive size"),
-            image_href_resolver: resolver(),
             ..usvg::Options::default()
         };
-        if find(data, b"<text").is_some() {
-            options.fontdb = self.fonts.database();
-        }
-        options
+        // What the document refers to: nothing outside it is loaded, and
+        // the system's fonts only once text needs one (loading takes a
+        // while, once per run), an embedded picture's text too.
+        let resolvers = usvg::Resolvers {
+            image_href: resolver(),
+            font: self.fonts.resolver(),
+        };
+        usvg::Tree::from_data(&data, &options, &resolvers).map_err(unreadable)
     }
 }
 
@@ -640,6 +636,9 @@ fn unpack(bytes: &Bytes) -> Result<Vec<u8>, ImageError> {
 /// picture after.
 pub struct Fonts {
     database: OnceLock<Arc<usvg::fontdb::Database>>,
+    /// What chooses among them for text, made once: it loads them the
+    /// first time text needs a font.
+    resolver: OnceLock<usvg::FontdbResolver>,
     loads: AtomicUsize,
 }
 
@@ -651,8 +650,16 @@ impl Fonts {
     pub const fn new() -> Fonts {
         Fonts {
             database: OnceLock::new(),
+            resolver: OnceLock::new(),
             loads: AtomicUsize::new(0),
         }
+    }
+
+    /// What finds a document's fonts among these, loading them only when
+    /// text first needs one.
+    fn resolver(&'static self) -> &'static usvg::FontdbResolver {
+        self.resolver
+            .get_or_init(|| usvg::FontdbResolver::new(|| self.database()))
     }
 
     fn database(&self) -> Arc<usvg::fontdb::Database> {
@@ -779,8 +786,8 @@ fn resolver() -> ImageHrefResolver<'static> {
     let default = ImageHrefResolver::default_data_resolver();
     let used = AtomicU64::new(0);
     ImageHrefResolver {
-        resolve_data: Box::new(move |mime, data, options| {
-            let kind = default(mime, data, options)?;
+        resolve_data: Box::new(move |mime, data, options, resolvers| {
+            let kind = default(mime, data, options, resolvers)?;
             let bytes = decoded_bytes(&kind)?;
             let total = used
                 .fetch_add(bytes, Ordering::Relaxed)
@@ -792,7 +799,7 @@ fn resolver() -> ImageHrefResolver<'static> {
             }
             Some(kind)
         }),
-        resolve_string: Box::new(|_, _| None),
+        resolve_string: Box::new(|_, _, _| None),
     }
 }
 
@@ -1002,13 +1009,19 @@ mod tests {
     #[test]
     fn embedded_pictures_share_one_memory_budget() {
         let options = usvg::Options::default();
+        let resolvers = usvg::Resolvers::default();
         // 512 MiB decoded: the whole budget
         let big = png_claiming(16_384, 8192);
         let small = png_claiming(16, 16);
         let first = resolver();
         let resolve = |r: &ImageHrefResolver<'_>, data: &Arc<Vec<u8>>| {
-            (r.resolve_data)("image/png", Arc::clone(data), &options)
-                .is_some()
+            (r.resolve_data)(
+                "image/png",
+                Arc::clone(data),
+                &options,
+                &resolvers,
+            )
+            .is_some()
         };
         assert!(resolve(&first, &small));
         assert!(!resolve(&first, &big), "the small one already took some");

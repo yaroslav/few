@@ -1,12 +1,12 @@
 //! SVG pictures whose drawing holds far more than the drawing itself.
 
-/// A drop shadow under a 100 by 100 square, the shadow's region half as
-/// large again each way: drawn, its filter's buffers hold almost four
-/// times the drawing.
+/// A drop shadow under a 100 by 100 square, the shadow's region three
+/// times as large each way: drawn, its layer and the filter's images each
+/// hold more than twice the drawing.
 pub const SHADOWED: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
                             width=\"200\" \
-    height=\"200\"><filter id=\"s\" x=\"-20%\" y=\"-20%\" width=\"150%\" \
-                            height=\"150%\">\
+    height=\"200\"><filter id=\"s\" x=\"-100%\" y=\"-100%\" \
+                            width=\"300%\" height=\"300%\">\
     <feGaussianBlur in=\"SourceAlpha\" stdDeviation=\"6\"/><feOffset \
                             dx=\"6\" dy=\"6\"/>\
     <feMerge><feMergeNode/><feMergeNode \
@@ -14,14 +14,33 @@ pub const SHADOWED: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
     <rect x=\"40\" y=\"40\" width=\"100\" height=\"100\" fill=\"#0f0\" \
                             filter=\"url(#s)\"/></svg>";
 
-/// Two half-opaque groups, one in the other, around a square far larger
-/// than the picture: each group a layer as large as resvg allows, five
-/// times the drawing each way, so drawn it holds fifty times the drawing.
+/// Two filtered groups, one in the other, around a square far larger than
+/// the picture, their filters' region as large as it: each group a layer
+/// as large as resvg lets a filter's be, five times the drawing each way,
+/// so drawn it holds over fifty times the drawing.
 pub const NESTED_WIDE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
                                width=\"200\" \
-    height=\"200\"><g opacity=\"0.5\"><g opacity=\"0.5\"><rect x=\"-5000\" \
+    height=\"200\"><filter id=\"f\" filterUnits=\"userSpaceOnUse\" \
+                               x=\"-5000\" \
+    y=\"-5000\" width=\"10000\" height=\"10000\"><feOffset dx=\"1\"/>\
+                               </filter>\
+    <g filter=\"url(#f)\"><g filter=\"url(#f)\"><rect x=\"-5000\" \
                                y=\"-5000\" \
     width=\"10000\" height=\"10000\"/></g></g></svg>";
+
+/// A filtered group turned an eighth of a turn around a square far larger
+/// than the picture, its filter's region as large as it: resvg filters it
+/// unturned, on a layer as large as its bound turned back, which takes
+/// twice the area the bound does.
+pub const TURNED_WIDE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
+                               width=\"200\" \
+    height=\"200\"><filter id=\"f\" filterUnits=\"userSpaceOnUse\" \
+                               x=\"-5000\" \
+    y=\"-5000\" width=\"10000\" height=\"10000\"><feOffset dx=\"1\"/>\
+                               </filter>\
+    <g transform=\"rotate(45 100 100)\" filter=\"url(#f)\"><rect \
+                               x=\"-5000\" y=\"-5000\" \
+    width=\"10000\" height=\"10000\"/></g></svg>";
 
 /// The picture filled with a pattern whose tile is 6000 units square: resvg
 /// draws the tile whole at the scale it is used at, however large.
@@ -36,12 +55,16 @@ pub const PATTERN_TILE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
 /// groups: their layers are bounded by the drawing, not by the tile.
 pub const PATTERN_LAYERS: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
                                   width=\"200\" \
-    height=\"200\"><pattern id=\"p\" width=\"64\" height=\"64\" \
+    height=\"200\"><filter id=\"f\" filterUnits=\"userSpaceOnUse\" \
+                                  x=\"-5000\" \
+    y=\"-5000\" width=\"10000\" height=\"10000\"><feOffset dx=\"1\"/>\
+                                  </filter>\
+    <pattern id=\"p\" width=\"64\" height=\"64\" \
                                   patternUnits=\"userSpaceOnUse\">\
-    <g opacity=\"0.5\"><g opacity=\"0.5\"><rect x=\"-5000\" y=\"-5000\" \
-                                  width=\"10000\" \
-    height=\"10000\"/></g></g></pattern><rect width=\"200\" height=\"200\" \
-                                  fill=\"url(#p)\"/></svg>";
+    <g filter=\"url(#f)\"><g filter=\"url(#f)\"><rect x=\"-5000\" \
+                                  y=\"-5000\" width=\"10000\" \
+    height=\"10000\"/></g></g></pattern><rect width=\"200\" \
+                                  height=\"200\" fill=\"url(#p)\"/></svg>";
 
 /// A 1000 by 1000 picture of `uses` squares of 100 units, laid out ten by
 /// ten, each painted with one busy pattern: a tile of 400 units holding

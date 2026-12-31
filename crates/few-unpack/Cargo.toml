@@ -18,6 +18,5 @@ ruzstd.workspace = true
 
 # The encoders, for the tests' streams of any text.
 [dev-dependencies]
-lz4_flex = { workspace = true, features = ["safe-encode"] }
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 proptest.workspace = true

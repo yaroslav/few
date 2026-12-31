@@ -89,10 +89,10 @@ impl DjvuPageImage {
     /// The size djvu-rs draws the page at for a drawing `size` large: the
     /// page's own, for a page with a bilevel mask (a scan's letters) that the
     /// plan allows at its own size and that has never taken too long there;
-    /// else that size. djvu-rs draws a mask exactly at its own size but puts
-    /// its shapes a few per cent off at any other (wider, taller, cut off at
-    /// an edge); drawn whole and brought to the size asked smoothly, a page
-    /// looks as DjVuLibre draws it. A page with no mask is drawn as asked.
+    /// else that size. djvu-rs draws a mask exactly at its own size but its
+    /// letters heavier at any other, run into blots; drawn whole and brought
+    /// to the size asked smoothly, a page looks as DjVuLibre draws it. A page
+    /// with no mask is drawn as asked.
     fn drawn_at(&self, size: (u32, u32)) -> (u32, u32) {
         let own = self.file.pixels(self.page);
         let bilevel =
@@ -302,13 +302,9 @@ fn draw(
     } else {
         (width, height)
     };
-    let options = RenderOptions {
-        width: stored_width,
-        height: stored_height,
-        permissive: true,
-        resampling: Resampling::Bilinear,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::new(stored_width, stored_height)
+        .with_permissive(true)
+        .with_resampling(Resampling::Bilinear);
     let pixmap = RenderRequest::new(options)
         .cancel(cancel)
         .pixmap(&shown)

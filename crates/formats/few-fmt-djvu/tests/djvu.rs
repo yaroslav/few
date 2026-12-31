@@ -225,7 +225,7 @@ fn a_scans_mask_is_drawn_at_its_own_size_and_anything_else_at_the_size_asked()
     };
     for (u, asked, at) in [
         // A mask is drawn whole and brought down, or up: djvu-rs's own
-        // drawing of one at another size puts its shapes a few per cent off.
+        // drawing of one at another size draws its letters heavier.
         (0, (459, 594), own),
         (0, (1913, 2475), own),
         (0, own, own),

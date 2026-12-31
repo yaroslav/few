@@ -221,14 +221,14 @@ fn filtered(primitives: &str) -> String {
 fn a_heavy_svg_or_pattern_zoomed_past_what_draws_in_time_is_refused_at_once()
 {
     {
-        // A convolution of 25 by 25: half a second at 500 by 500, and three
-        // times as large each way more work than a drawing may take. Drawn
-        // that large, it is refused at once, with nothing left drawing; from
-        // then on that size is known not to draw, and the smaller one to
-        // draw. The reason tells it, not the clock a busy machine stretches:
-        // it is what the count of the drawing's work says before a pixel is
-        // drawn (a drawing would end, or be given up on as one that "took"
-        // too long).
+        // A convolution of 25 by 25: about 40 ms at 500 by 500 (measured
+        // optimised), and ten times as large each way more work than a
+        // drawing may take. Drawn that large, it is refused at once, with
+        // nothing left drawing; from then on that size is known not to
+        // draw, and the smaller one to draw. The reason tells it, not the
+        // clock a busy machine stretches: it is what the count of the
+        // drawing's work says before a pixel is drawn (a drawing would end,
+        // or be given up on as one that "took" too long).
         let scratch = Scratch::new();
         let kernel = format!(
             "<feConvolveMatrix order=\"25\" kernelMatrix=\"{}\"/>",
@@ -239,10 +239,10 @@ fn a_heavy_svg_or_pattern_zoomed_past_what_draws_in_time_is_refused_at_once()
             SvgImage::open(&scratch.file("a.svg", svg.as_bytes())).unwrap();
         assert!(image.within_cost_budget((500, 500)));
         assert_eq!(
-            image.render((1500, 1500)).err().map(|e| e.0).as_deref(),
+            image.render((5000, 5000)).err().map(|e| e.0).as_deref(),
             Some("the picture would take too long to draw")
         );
-        assert!(!image.can_draw_at((1500, 1500)));
+        assert!(!image.can_draw_at((5000, 5000)));
         assert!(image.can_draw_at((500, 500)));
     }
 
@@ -445,7 +445,8 @@ fn drawing_counts_by_cost_a_pixel_a_filtered_svg_keeps_its_budget_larger() {
     }
 
     {
-        // Two blurs over 4000 by 4000 pixels take about 2 seconds.
+        // Two blurs over 4000 by 4000 pixels take about a quarter of a
+        // second.
         let scratch = Scratch::new();
         let svg = filtered(&A_BLUR.repeat(2));
         let image =
@@ -455,7 +456,7 @@ fn drawing_counts_by_cost_a_pixel_a_filtered_svg_keeps_its_budget_larger() {
     }
 }
 
-/// A blur drawn as boxes at any size here: a deviation of 4 pixels or more.
+/// A blur of a deviation of 4 pixels.
 const A_BLUR: &str = "<feGaussianBlur stdDeviation=\"4\"/>";
 
 /// The colours a drawing has.

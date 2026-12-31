@@ -291,7 +291,7 @@ fn a_stream_cut_short_and_a_damaged_one_say_which() {
         Ends::Damaged,
     );
     // Cut where its last block ends, before the frame's end mark and check
-    // sum: lz4 alone would take that for a whole frame.
+    // sum.
     let block_end = &lz4[..lz4.len() - 8];
     row(
         "lz4 cut where a block ends".into(),

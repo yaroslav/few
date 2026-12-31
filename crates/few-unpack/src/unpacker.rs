@@ -205,8 +205,8 @@ impl<R: Read> Read for Unpacker<R> {
                         source,
                         watch: Arc::clone(&self.watch),
                     };
-                    let (kind, watch) = (self.kind, Arc::clone(&self.watch));
-                    match catch_panic(|| Decoder::new(kind, source, watch)) {
+                    let kind = self.kind;
+                    match catch_panic(|| Decoder::new(kind, source)) {
                         Ok(Ok(decoder)) => {
                             self.state = State::Reading(decoder)
                         }

@@ -149,10 +149,22 @@ fn svg_renders_crisply_at_the_target_and_text_with_the_system_fonts() {
     assert_eq!(pixel(&img, 25, 5), [0, 0, 0, 0]);
 
     {
+        // The system's fonts are loaded when text first needs one: never for
+        // a picture without text, once for any number with it.
         static FONTS: Fonts = Fonts::new();
+        let (_plain_dir, plain) = svg_with(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" \
+             height=\"20\"><!-- <text> --><rect width=\"10\" \
+             height=\"20\" fill=\"#00f\"/></svg>",
+            &FONTS,
+        );
+        plain.render((80, 40)).unwrap();
+        assert_eq!(FONTS.loads(), 0);
         let (_dir, source) = svg_with(WITH_TEXT, &FONTS);
         let img = source.render((80, 40)).unwrap();
         assert!(near(pixel(&img, 5, 5), BLUE, 2));
+        source.render((40, 20)).unwrap();
+        assert_eq!(FONTS.loads(), 1);
         if !FONTS.any() {
             eprintln!(
                 "skipped: this system has no fonts, so there is no text to \
@@ -475,7 +487,7 @@ proptest! {
 
 #[test]
 fn filters_in_an_embedded_picture_are_counted_too() {
-    let hostile = data_uri(BLUR_AND_MORPHOLOGY);
+    let hostile = data_uri(&heavy_convolution());
     let as_image = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" \
          xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
@@ -517,14 +529,18 @@ fn filters_in_an_embedded_picture_are_counted_too() {
     }
 }
 
-const BLUR_AND_MORPHOLOGY: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
-                                   width=\"8000\" \
-    height=\"8000\"><defs><filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" \
-                                   height=\"1\">\
-    <feGaussianBlur stdDeviation=\"400\"/><feMorphology operator=\"dilate\" \
-                                   radius=\"200\"/>\
-    </filter></defs><rect width=\"8000\" height=\"8000\" fill=\"red\" \
-                                   filter=\"url(#f)\"/></svg>";
+/// An 8000 by 8000 picture filtered whole by a convolution of 80 by 80
+/// weights: drawn 2000 by 2000, about 6 seconds of work.
+fn heavy_convolution() -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8000\" \
+         height=\"8000\"><defs><filter id=\"f\" x=\"0\" y=\"0\" \
+         width=\"1\" height=\"1\"><feConvolveMatrix order=\"80\" \
+         kernelMatrix=\"{}\"/></filter></defs><rect width=\"8000\" \
+         height=\"8000\" fill=\"red\" filter=\"url(#f)\"/></svg>",
+        "1 ".repeat(80 * 80)
+    )
+}
 
 fn data_uri(svg: &str) -> String {
     format!(

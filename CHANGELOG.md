@@ -14,6 +14,19 @@
 - Installing with mise, from the Releases page:
   `mise use -g github:yaroslav/few`.
 
+### Changed
+
+- The article view of a very large or deeply nested web page takes less
+  time and memory.
+- SVG pictures with blurs, shadows and other filters draw many times
+  faster, so they zoom in further.
+- A DjVu page shown small keeps its colour background sharp where the
+  file stores it at a lower resolution, and scans larger than 64
+  megapixels show their text.
+- Built with `--features heic`, few shows HEIC photos coded in 4:2:2 and
+  4:4:4, as some cameras write them, and a tiled photo in the colours
+  only its tiles describe.
+
 ### Fixed
 
 - Zooming far into a picture or a document's pages in kitty, Ghostty and

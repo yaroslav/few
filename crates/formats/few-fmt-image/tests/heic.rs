@@ -46,9 +46,16 @@
 //! - `thin.heic`: `magick -size 1500x2 xc:'#ff0000' xc:'#00ff00' +append
 //!   PNG24:thin.png`, then `sips -s format heic thin.png --out thin.heic`:
 //!   3000 by 2, red on the left half and green on the right
+//! - `textured-422.heic` and `textured-444.heic`: `magick quadrants.png
+//!   -filter point -resize 128x64! \( -size 96x32 xc: -seed 7 +noise
+//!   Random \) -geometry +16+16 -composite -depth 8 PNG24:textured.png`,
+//!   then `heif-enc -q 95 -p chroma=422 textured.png -o
+//!   textured-422.heic` (libheif 1.23.7), and the same with `chroma=444`:
+//!   the quadrants at 128 by 64 with noise across the middle, where they
+//!   meet, so the coding takes small blocks, in 4:2:2 and in 4:4:4
 //!
 //! The colours and turns these tests expect are libheif's (`heif-dec`
-//! 1.23.6).
+//! 1.23.6 and 1.23.7).
 //!
 //! ImageIO decodes on its own and turns the colours each file describes
 //! into sRGB, so its colours differ a little: on macOS 27.0 they came within
@@ -75,7 +82,7 @@ fn detect(path: &str, file: &[u8]) -> Option<Confidence> {
 }
 
 /// Every fixture with the size it shows at.
-const FIXTURES: [(&str, (u32, u32)); 10] = [
+const FIXTURES: [(&str, (u32, u32)); 12] = [
     ("muted.heic", (64, 32)),
     ("quadrants.heic", (64, 32)),
     ("quadrants-grid.heic", (1100, 600)),
@@ -86,6 +93,8 @@ const FIXTURES: [(&str, (u32, u32)); 10] = [
     ("quadrants-limited.heic", (64, 32)),
     ("alpha.heic", (32, 16)),
     ("thin.heic", (3000, 2)),
+    ("textured-422.heic", (128, 64)),
+    ("textured-444.heic", (128, 64)),
 ];
 
 /// quadrants.heic with `major` as its major brand and `compatible` as its
@@ -239,6 +248,42 @@ mod decoded {
         [r, g, b, 255]
     }
 
+    /// quadrants-grid.heic with the colour box its grid and its tiles
+    /// share saying BT.709 (the tiles' streams say BT.601), and the grid's
+    /// own association with it taken away, so its tiles alone say it.
+    fn colour_on_the_tiles_alone() -> Vec<u8> {
+        let file = heic("quadrants-grid.heic");
+        // `nclx`, the primaries and the transfer, then the matrix.
+        let matrix = content(&file, b"colr") + 8;
+        let mut file = patched(file, matrix, &[0, 1]);
+        let colr = property_index(&file, b"colr");
+        let be16 = |file: &[u8], at: usize| {
+            u16::from_be_bytes([file[at], file[at + 1]])
+        };
+        // The grid is the primary item.
+        let grid = be16(&file, content(&file, b"pitm") + 4);
+        // Past the version and flags (0: an item in 16 bits, an
+        // association in 8), the entries: an item, how many associations,
+        // and each, its top bit saying whether it is essential.
+        let ipma = content(&file, b"ipma");
+        assert_eq!(be32(&file, ipma), 0, "version 0, no flags");
+        let (mut at, mut taken) = (ipma + 8, 0);
+        for _ in 0..be32(&file, ipma + 4) {
+            let item = be16(&file, at);
+            let listed = at + 3..at + 3 + usize::from(file[at + 2]);
+            for a in listed.clone() {
+                if item == grid && file[a] & 0x7F == colr {
+                    // Association 0 is none.
+                    file[a] = 0;
+                    taken += 1;
+                }
+            }
+            at = listed.end;
+        }
+        assert_eq!(taken, 1);
+        file
+    }
+
     /// A decoder of HEIC pictures this build has.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Decoder {
@@ -293,35 +338,62 @@ mod decoded {
             [50, 100, 199],
             [30, 61, 30],
         ];
+        // Read as BT.709 where its streams say BT.601.
+        let told_by_the_tiles =
+            [[255, 25, 0], [0, 215, 0], [0, 15, 255], [255, 240, 0]];
         let table = [
             // 8 bits, BT.601 at full range, as sips writes.
-            ("quadrants.heic", QUADRANTS),
+            ("quadrants.heic", heic("quadrants.heic"), QUADRANTS),
             // Six tiles put together and cut to the picture.
-            ("quadrants-grid.heic", QUADRANTS),
+            (
+                "quadrants-grid.heic",
+                heic("quadrants-grid.heic"),
+                QUADRANTS,
+            ),
             // 10 bits, cut from 64 by 64; no colour box, so the stream's
             // description counts.
-            ("quadrants-10bit.heic", QUADRANTS),
+            (
+                "quadrants-10bit.heic",
+                heic("quadrants-10bit.heic"),
+                QUADRANTS,
+            ),
             // BT.709 at limited range.
-            ("quadrants-limited.heic", limited),
+            (
+                "quadrants-limited.heic",
+                heic("quadrants-limited.heic"),
+                limited,
+            ),
             // No colour box either; its stream says BT.601 at full range.
-            ("muted.heic", muted.map(rgba)),
+            ("muted.heic", heic("muted.heic"), muted.map(rgba)),
             // Transparency from its alpha picture.
             (
                 "alpha.heic",
+                heic("alpha.heic"),
                 [OPAQUE_RED, half_green, OPAQUE_RED, half_green],
             ),
+            // Chroma half as wide, and at every pixel, coded in small
+            // blocks.
+            ("textured-422.heic", heic("textured-422.heic"), QUADRANTS),
+            ("textured-444.heic", heic("textured-444.heic"), QUADRANTS),
+            // A grid with no colour box of its own takes its tiles'.
+            (
+                "tiles.heic",
+                colour_on_the_tiles_alone(),
+                told_by_the_tiles.map(rgba),
+            ),
         ];
+        let scratch = Scratch::new();
         for &decoder in Decoder::ALL {
             decoder.choose();
-            for (name, want) in table {
+            for (name, bytes, want) in &table {
                 let what = format!("{decoder:?}: {name}");
-                let doc = open(&fixture(name))
+                let doc = open(&scratch.file(name, bytes))
                     .unwrap_or_else(|e| panic!("{what}: {e}"));
                 let image = image_of(&*doc);
                 let size = image.source.size_px();
                 let shown = image.source.render(size).unwrap();
                 assert_eq!((shown.width, shown.height), size, "{what}");
-                assert_corners(&shown, want, decoder.tolerance(), &what);
+                assert_corners(&shown, *want, decoder.tolerance(), &what);
             }
         }
     }
